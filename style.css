@@ -84,12 +84,33 @@ body {
   transform: scale(1.16);
 }
 
+.hud-timer .hud-value {
+  transition: color 150ms ease, transform 160ms ease;
+}
+
 .hud-timer .hud-value.is-warn {
   color: #fbbf24;
 }
 
 .hud-timer .hud-value.is-danger {
   color: #fb7185;
+  animation: timer-pulse 0.6s ease-in-out infinite alternate;
+}
+
+.hud-timer .hud-value.is-bonus {
+  color: #6ee7b7;
+  transform: scale(1.16);
+}
+
+@keyframes timer-pulse {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0.72;
+    transform: scale(1.06);
+  }
 }
 
 .hud-tag {

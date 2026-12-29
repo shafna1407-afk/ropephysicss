@@ -206,7 +206,11 @@ const LEVELS = [
   Object.freeze({
     number: 2,
     name: 'Shifting Gauntlet',
-    timeLimit: 50,
+    timeLimit: 35,
+    urgentThreshold: 12,
+    criticalThreshold: 6,
+    ringTimeBonus: 3, // seconds earned per bonus ring
+    showCanvasCountdown: true,
     startAnchorIndex: 0,
     startRopeLength: 215,
     startAngle: 0.22,
@@ -367,6 +371,7 @@ const levelState = {
   totalScore: 0, // score carried across completed levels
   levelScore: 0, // score earned in the active level (reset on retry)
   scoreBumpTimer: 0,
+  timerBonusTimer: 0,
   elapsedTime: 0,
   motionTime: 0,
   timeLimit: 45,
@@ -718,14 +723,22 @@ function updateHUD() {
   hudScoreEl.textContent = getDisplayedScore().toLocaleString();
   hudScoreEl.classList.toggle('is-bumped', levelState.scoreBumpTimer > 0);
 
+  const urgentAt = levelDef.urgentThreshold || 10;
+  const criticalAt = levelDef.criticalThreshold || 5;
+
   hudTimerEl.textContent = `${timeLeft.toFixed(1)}s`;
+  hudTimerEl.classList.toggle('is-bonus', levelState.timerBonusTimer > 0);
   hudTimerEl.classList.toggle(
     'is-danger',
-    levelState.status === 'failed' || (levelState.status === 'playing' && timeLeft <= 5)
+    levelState.timerBonusTimer <= 0 &&
+      (levelState.status === 'failed' || (levelState.status === 'playing' && timeLeft <= criticalAt))
   );
   hudTimerEl.classList.toggle(
     'is-warn',
-    levelState.status === 'playing' && timeLeft > 5 && timeLeft <= 10
+    levelState.timerBonusTimer <= 0 &&
+      levelState.status === 'playing' &&
+      timeLeft > criticalAt &&
+      timeLeft <= urgentAt
   );
 
   // Update rope length readout while preserving the state badge span
@@ -836,6 +849,7 @@ function loadLevel(index, { commitScore = false, resetTotalScore = false } = {})
   }
   levelState.levelScore = 0;
   levelState.scoreBumpTimer = 0;
+  levelState.timerBonusTimer = 0;
 
   currentLevelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
   const levelDef = getCurrentLevel();
@@ -1019,6 +1033,9 @@ function updateObjectives(dt, substepHit = null) {
   if (levelState.scoreBumpTimer > 0) {
     levelState.scoreBumpTimer = Math.max(0, levelState.scoreBumpTimer - dt);
   }
+  if (levelState.timerBonusTimer > 0) {
+    levelState.timerBonusTimer = Math.max(0, levelState.timerBonusTimer - dt);
+  }
   if (targetZone.hitFlash > 0) {
     targetZone.hitFlash = Math.max(0, targetZone.hitFlash - dt * 2.2);
   }
@@ -1070,6 +1087,12 @@ function updateObjectives(dt, substepHit = null) {
         ring.collectAnim = 1;
         levelState.ringsCollected += 1;
         addLevelPoints(SCORE_RING_POINTS, ring.x, ring.y - 10, '#7dd3fc');
+        const levelDef = getCurrentLevel();
+        if (levelDef.ringTimeBonus) {
+          levelState.elapsedTime = Math.max(0, levelState.elapsedTime - levelDef.ringTimeBonus);
+          levelState.timerBonusTimer = 0.55;
+          spawnPopup(ring.x, ring.y - 28, `+${levelDef.ringTimeBonus.toFixed(1)}s`, '#6ee7b7');
+        }
         spawnBurst(ring.x, ring.y, COLORS.ringColor, 12, 160);
       }
     }
@@ -2464,6 +2487,84 @@ function drawParticles() {
   }
 }
 
+function drawCountdownChallengeBar() {
+  const levelDef = getCurrentLevel();
+  const timeLeft = Math.max(0, levelState.timeLimit - levelState.elapsedTime);
+  const ratio = Math.max(0, Math.min(1, timeLeft / levelState.timeLimit));
+  const urgentAt = levelDef.urgentThreshold || 10;
+  const criticalAt = levelDef.criticalThreshold || 5;
+
+  const isCritical = levelState.status === 'playing' && timeLeft <= criticalAt;
+  const isUrgent = levelState.status === 'playing' && timeLeft > criticalAt && timeLeft <= urgentAt;
+
+  const barColor = levelState.timerBonusTimer > 0
+    ? '#6ee7b7'
+    : isCritical
+      ? '#f43f5e'
+      : isUrgent
+        ? '#fbbf24'
+        : '#38bdf8';
+
+  ctx.save();
+
+  // Subtle crimson urgency edge glow when time is nearly up
+  if (isCritical) {
+    const pulse = 0.25 + 0.25 * Math.sin(levelState.pulsePhase * 4.5);
+    ctx.strokeStyle = `rgba(244, 63, 94, ${pulse})`;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(bounds.left + 3, bounds.top + 3, bounds.width - 6, bounds.height - 6);
+  }
+
+  // Only show the prominent top countdown bar on timed challenge levels (e.g., Level 2)
+  if (!levelDef.showCanvasCountdown) {
+    ctx.restore();
+    return;
+  }
+
+  // Depleting countdown bar along the top boundary wall
+  const barX = bounds.left + 2;
+  const barY = bounds.top + 2;
+  const barW = bounds.width - 4;
+  const barH = 5;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(barX, barY, barW, barH);
+
+  ctx.fillStyle = barColor;
+  if (isCritical || levelState.timerBonusTimer > 0) {
+    ctx.shadowColor = barColor;
+    ctx.shadowBlur = 10;
+  }
+  ctx.fillRect(barX, barY, barW * ratio, barH);
+  ctx.shadowBlur = 0;
+
+  // Compact centered numeric countdown pill just below the bar
+  const pillW = 94;
+  const pillH = 26;
+  const px = WORLD_WIDTH / 2 - pillW / 2;
+  const py = bounds.top + 12;
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.strokeStyle = isCritical
+    ? 'rgba(244, 63, 94, 0.75)'
+    : isUrgent
+      ? 'rgba(251, 191, 36, 0.55)'
+      : 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(px, py, pillW, pillH, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = barColor;
+  ctx.fillText(`⏱ ${timeLeft.toFixed(1)}s`, WORLD_WIDTH / 2, py + pillH / 2 + 0.5);
+
+  ctx.restore();
+}
+
 function drawLevelBadgeAndHints() {
   const levelDef = getCurrentLevel();
 
@@ -2859,6 +2960,7 @@ function render() {
   drawPlayer(player);
   drawParticles();
   drawPhysicsTelemetry();
+  drawCountdownChallengeBar();
   drawLevelBadgeAndHints();
   drawTransitionOverlay();
 }
