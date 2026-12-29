@@ -12,6 +12,7 @@ const hudRopeStateEl = document.getElementById('hud-rope-state');
 const hudStatusPillEl = document.getElementById('hud-status-pill');
 const hudStatusEl = document.getElementById('hud-status');
 const controlsBar = document.querySelector('.controls-bar');
+const controlsLegend = document.getElementById('controls-legend');
 const anchorButtonsContainer = document.getElementById('anchor-buttons');
 const ropeLengthSlider = document.getElementById('rope-length-slider');
 const ropeLengthValue = document.getElementById('rope-length-value');
@@ -667,6 +668,8 @@ const input = {
   keyLengthen: false,
   keyLeft: false,
   keyRight: false,
+  keyPushLeft: false,
+  keyPushRight: false,
   btnShorten: false,
   btnLengthen: false,
 };
@@ -777,6 +780,8 @@ function clearHeldControls() {
   input.keyLengthen = false;
   input.keyLeft = false;
   input.keyRight = false;
+  input.keyPushLeft = false;
+  input.keyPushRight = false;
   input.btnShorten = false;
   input.btnLengthen = false;
   drag.mode = null;
@@ -1412,12 +1417,16 @@ function resizeCanvas() {
   const gapY = parseFloat(shellStyles.rowGap || shellStyles.gap) || 0;
   const hudHeight = hudBar ? hudBar.offsetHeight : 0;
   const controlsHeight = controlsBar ? controlsBar.offsetHeight : 0;
-  const gapCount = (hudBar ? 1 : 0) + (controlsBar ? 1 : 0);
+  const legendHeight = controlsLegend ? controlsLegend.offsetHeight : 0;
+  const gapCount =
+    (hudBar ? 1 : 0) +
+    (controlsBar ? 1 : 0) +
+    (controlsLegend && legendHeight > 0 ? 1 : 0);
 
   const availWidth = Math.max(1, shell.clientWidth - padX);
   const availHeight = Math.max(
     1,
-    shell.clientHeight - padY - hudHeight - controlsHeight - gapY * gapCount
+    shell.clientHeight - padY - hudHeight - controlsHeight - legendHeight - gapY * gapCount
   );
 
   const scale = Math.min(availWidth / WORLD_WIDTH, availHeight / WORLD_HEIGHT);
@@ -1738,8 +1747,11 @@ function computeExternalForces(entity) {
   const speedPx = Math.hypot(entity.vx, entity.vy);
   const dragFactor = AIR_DRAG_LINEAR + AIR_DRAG_QUAD * speedPx;
 
+  const pushDir = (input.keyPushRight ? 1 : 0) - (input.keyPushLeft ? 1 : 0);
+  const pushForceX = pushDir * entity.mass * 360;
+
   return {
-    fx: -entity.mass * dragFactor * entity.vx,
+    fx: -entity.mass * dragFactor * entity.vx + pushForceX,
     fy: entity.mass * GRAVITY - entity.mass * dragFactor * entity.vy,
   };
 }
@@ -3479,6 +3491,10 @@ window.addEventListener('keydown', (event) => {
   } else if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
     event.preventDefault();
     input.keyRight = true;
+  } else if (event.key === 'q' || event.key === 'Q') {
+    input.keyPushLeft = true;
+  } else if (event.key === 'e' || event.key === 'E') {
+    input.keyPushRight = true;
   }
 });
 
@@ -3493,6 +3509,10 @@ window.addEventListener('keyup', (event) => {
     input.keyLeft = false;
   } else if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'D') {
     input.keyRight = false;
+  } else if (event.key === 'q' || event.key === 'Q') {
+    input.keyPushLeft = false;
+  } else if (event.key === 'e' || event.key === 'E') {
+    input.keyPushRight = false;
   }
 });
 
@@ -3501,6 +3521,8 @@ window.addEventListener('blur', () => {
   input.keyLengthen = false;
   input.keyLeft = false;
   input.keyRight = false;
+  input.keyPushLeft = false;
+  input.keyPushRight = false;
   input.btnShorten = false;
   input.btnLengthen = false;
   updateRopeControlsUI();
