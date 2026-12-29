@@ -336,6 +336,45 @@ const LEVELS = [
         motion: { axis: 'y', amp: 88, speed: 1.65, phase: 0.4 },
       },
     ],
+    spikeHazards: [
+      {
+        id: 'west-overhang-spikes',
+        x: 245,
+        y: 225,
+        width: 24,
+        height: 10,
+        direction: 'down',
+      },
+      {
+        id: 'center-baffle-spikes',
+        x: 472,
+        y: 310,
+        width: 26,
+        height: 10,
+        direction: 'down',
+      },
+      {
+        id: 'east-divider-spikes',
+        x: 615,
+        y: 285,
+        width: 24,
+        height: 10,
+        direction: 'up',
+      },
+    ],
+    hazardBeams: [
+      {
+        id: 'east-laser-gate',
+        x1: 748,
+        y1: 118,
+        x2: 748,
+        y2: 312,
+        cycleDuration: 3.4, // total loop seconds
+        activeDuration: 1.5, // beam active duration
+        warningDuration: 0.5, // telegraph flicker before firing
+        phaseOffset: 0.9,
+      },
+    ],
     hazards: [
       {
         id: 'gap-hazard-west',
@@ -383,6 +422,8 @@ const anchors = [];
 const platforms = [];
 const bumpers = [];
 const hazards = [];
+const spikeHazards = [];
+const hazardBeams = [];
 const movingHazards = [];
 const trainingRings = [];
 
@@ -418,6 +459,7 @@ const levelState = {
   usedAnchorControl: false,
   usedLengthControl: false,
   pulsePhase: 0,
+  screenShake: 0,
   particles: [],
   popups: [],
 };
@@ -483,6 +525,20 @@ function populateStageFromLevel(levelDef) {
   hazards.length = 0;
   levelDef.hazards.forEach((h) => {
     hazards.push({ ...h, hitFlash: 0 });
+  });
+
+  spikeHazards.length = 0;
+  (levelDef.spikeHazards || []).forEach((s) => {
+    spikeHazards.push({ ...s, hitFlash: 0 });
+  });
+
+  hazardBeams.length = 0;
+  (levelDef.hazardBeams || []).forEach((b) => {
+    hazardBeams.push({
+      ...b,
+      state: 'off', // 'off' | 'warning' | 'active'
+      hitFlash: 0,
+    });
   });
 
   trainingRings.length = 0;
@@ -873,8 +929,9 @@ function failLevel(reason) {
 
   levelState.status = 'failed';
   levelState.failReason = reason;
+  levelState.screenShake = 0.32;
   clearHeldControls();
-  spawnBurst(player.x, player.y, COLORS.hazardPrimary, 24, 240);
+  spawnBurst(player.x, player.y, COLORS.hazardPrimary, 28, 260);
   showLevelOverlay('failed');
   updateHUD();
 }
@@ -910,6 +967,7 @@ function loadLevel(index, { commitScore = false, resetTotalScore = false } = {})
   levelState.usedLengthControl = false;
   levelState.particles.length = 0;
   levelState.popups.length = 0;
+  levelState.screenShake = 0;
   levelOverlay.hidden = true;
 
   // Reset anchor, rope, and orb
@@ -1024,10 +1082,32 @@ function updateMovingStageElements(dt) {
   for (let i = 0; i < movingHazards.length; i++) {
     updateMovingBody(movingHazards[i], dt);
   }
+  for (let i = 0; i < hazardBeams.length; i++) {
+    const b = hazardBeams[i];
+    const t = (levelState.motionTime + (b.phaseOffset || 0)) % b.cycleDuration;
+    if (t < b.activeDuration) {
+      b.state = 'active';
+    } else if (t >= b.cycleDuration - b.warningDuration) {
+      b.state = 'warning';
+    } else {
+      b.state = 'off';
+    }
+  }
+}
+
+function pointToSegmentDistanceSq(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq === 0) return (px - x1) * (px - x1) + (py - y1) * (py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / lenSq));
+  const cx = x1 + t * vx;
+  const cy = y1 + t * vy;
+  return (px - cx) * (px - cx) + (py - cy) * (py - cy);
 }
 
 /**
- * Checks whether the movable entity touches any static or moving hazard in the current level.
+ * Checks whether the movable entity touches any static, spike, moving, or beam hazard.
  */
 function checkHazardCollision(entity) {
   for (let i = 0; i < hazards.length; i++) {
@@ -1042,6 +1122,20 @@ function checkHazardCollision(entity) {
     }
   }
 
+  for (let i = 0; i < spikeHazards.length; i++) {
+    const s = spikeHazards[i];
+    // Slight forgiving inset (2px) so near-misses feel fair
+    const pad = 2;
+    const closestX = Math.max(s.x + pad, Math.min(entity.x, s.x + s.width - pad));
+    const closestY = Math.max(s.y + pad, Math.min(entity.y, s.y + s.height - pad));
+    const dx = entity.x - closestX;
+    const dy = entity.y - closestY;
+    if (dx * dx + dy * dy <= entity.radius * entity.radius) {
+      s.hitFlash = 1;
+      return { hazard: s, reason: 'The object hit wall spikes.' };
+    }
+  }
+
   for (let i = 0; i < movingHazards.length; i++) {
     const mh = movingHazards[i];
     const dx = entity.x - mh.x;
@@ -1050,6 +1144,16 @@ function checkHazardCollision(entity) {
     if (dx * dx + dy * dy <= minDist * minDist) {
       mh.hitFlash = 1;
       return { hazard: mh, reason: 'The object hit a moving hazard.' };
+    }
+  }
+
+  for (let i = 0; i < hazardBeams.length; i++) {
+    const b = hazardBeams[i];
+    if (b.state !== 'active') continue;
+    const hitRadius = entity.radius + 3;
+    if (pointToSegmentDistanceSq(entity.x, entity.y, b.x1, b.y1, b.x2, b.y2) <= hitRadius * hitRadius) {
+      b.hitFlash = 1;
+      return { hazard: b, reason: 'The object struck an active laser beam.' };
     }
   }
 
@@ -1074,12 +1178,25 @@ function updateObjectives(dt, substepHit = null) {
   if (levelState.timerBonusTimer > 0) {
     levelState.timerBonusTimer = Math.max(0, levelState.timerBonusTimer - dt);
   }
+  if (levelState.screenShake > 0) {
+    levelState.screenShake = Math.max(0, levelState.screenShake - dt);
+  }
   if (targetZone.hitFlash > 0) {
     targetZone.hitFlash = Math.max(0, targetZone.hitFlash - dt * 2.2);
   }
   for (let i = 0; i < hazards.length; i++) {
     if (hazards[i].hitFlash > 0) {
       hazards[i].hitFlash = Math.max(0, hazards[i].hitFlash - dt * 3);
+    }
+  }
+  for (let i = 0; i < spikeHazards.length; i++) {
+    if (spikeHazards[i].hitFlash > 0) {
+      spikeHazards[i].hitFlash = Math.max(0, spikeHazards[i].hitFlash - dt * 3);
+    }
+  }
+  for (let i = 0; i < hazardBeams.length; i++) {
+    if (hazardBeams[i].hitFlash > 0) {
+      hazardBeams[i].hitFlash = Math.max(0, hazardBeams[i].hitFlash - dt * 3);
     }
   }
   for (let i = 0; i < movingHazards.length; i++) {
@@ -1147,8 +1264,8 @@ function updateObjectives(dt, substepHit = null) {
     return;
   }
 
-  // Failure condition 2: Contact with floor or moving hazard
-  const hitHazard = checkHazardCollision(player);
+  // Failure condition 2: Contact with floor, spike, moving, or laser beam hazard
+  const hitHazard = (substepHit && substepHit.hazard) || checkHazardCollision(player);
   if (hitHazard) {
     failLevel(hitHazard.reason);
     return;
@@ -1878,7 +1995,7 @@ function update(dt) {
   }
   let maxSubstepTensionN = 0;
   let anySubstepTaut = false;
-  const substepTargetHit = { inside: false, centered: false };
+  const substepTargetHit = { inside: false, centered: false, hazard: null };
 
   for (let i = 0; i < PHYSICS_SUBSTEPS; i++) {
     updateMovingStageElements(subDt);
@@ -1931,11 +2048,16 @@ function update(dt) {
     const constraint = resolveRopeConstraint(rope, subDt);
     resolveStageCollisions(player, subDt);
 
-    // Track target zone & moving hazard contact across substeps so fast swings register cleanly
+    // Track target zone & hazard contact across substeps so fast swings never tunnel past hazards
     if (levelState.status === 'playing') {
       const zc = checkTargetZone(player, targetZone);
       if (zc.inside) substepTargetHit.inside = true;
       if (zc.centered) substepTargetHit.centered = true;
+
+      if (!substepTargetHit.hazard) {
+        const hz = checkHazardCollision(player);
+        if (hz) substepTargetHit.hazard = hz;
+      }
     }
 
     if (tensionInfo.active || constraint.snapped) {
@@ -2126,6 +2248,112 @@ function drawMotionRails() {
   }
 
   ctx.restore();
+}
+
+function drawSpikeHazards() {
+  for (let i = 0; i < spikeHazards.length; i++) {
+    const s = spikeHazards[i];
+    const toothCount = Math.max(3, Math.round(s.width / 8));
+    const toothW = s.width / toothCount;
+
+    ctx.save();
+    if (s.hitFlash > 0) {
+      ctx.shadowColor = COLORS.hazardGlow;
+      ctx.shadowBlur = 16 * s.hitFlash;
+    }
+
+    ctx.fillStyle = s.hitFlash > 0.1 ? '#ffe4e6' : COLORS.hazardPrimary;
+    ctx.strokeStyle = COLORS.hazardDark;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+
+    for (let t = 0; t < toothCount; t++) {
+      const x0 = s.x + t * toothW;
+      const xMid = x0 + toothW / 2;
+      const x1 = x0 + toothW;
+
+      if (s.direction === 'down') {
+        ctx.moveTo(x0, s.y);
+        ctx.lineTo(xMid, s.y + s.height);
+        ctx.lineTo(x1, s.y);
+      } else {
+        ctx.moveTo(x0, s.y + s.height);
+        ctx.lineTo(xMid, s.y);
+        ctx.lineTo(x1, s.y + s.height);
+      }
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawHazardBeams() {
+  for (let i = 0; i < hazardBeams.length; i++) {
+    const b = hazardBeams[i];
+    ctx.save();
+
+    if (b.state === 'off') {
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.16)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 8]);
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (b.state === 'warning') {
+      const flicker = 0.35 + 0.45 * Math.abs(Math.sin(levelState.pulsePhase * 12));
+      ctx.strokeStyle = `rgba(251, 191, 36, ${flicker})`;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      // Active crimson laser beam
+      ctx.shadowColor = COLORS.hazardGlow;
+      ctx.shadowBlur = 18;
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = b.hitFlash > 0.1 ? '#ffffff' : '#ffe4e6';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      ctx.lineTo(b.x2, b.y2);
+      ctx.stroke();
+    }
+
+    // Emitter cap nodes
+    const capColor = b.state === 'active'
+      ? COLORS.hazardPrimary
+      : b.state === 'warning'
+        ? '#fbbf24'
+        : '#64748b';
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = capColor;
+    ctx.lineWidth = 2;
+    [
+      [b.x1, b.y1],
+      [b.x2, b.y2],
+    ].forEach(([ex, ey]) => {
+      ctx.beginPath();
+      ctx.arc(ex, ey, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+
+    ctx.restore();
+  }
 }
 
 function drawMovingHazards() {
@@ -2983,11 +3211,19 @@ function drawPlayer(entity) {
 }
 
 function render() {
+  ctx.save();
+  if (levelState.screenShake > 0) {
+    const mag = levelState.screenShake * 18;
+    ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+  }
+
   drawBackground();
   drawTrainingGuidePath();
   drawMotionRails();
   drawBoundaries();
   drawHazards();
+  drawSpikeHazards();
+  drawHazardBeams();
   drawPlatforms();
   drawBumpers();
   drawMovingHazards();
@@ -3002,6 +3238,8 @@ function render() {
   drawCountdownChallengeBar();
   drawLevelBadgeAndHints();
   drawTransitionOverlay();
+
+  ctx.restore();
 }
 
 function loop(timestamp) {
