@@ -10,8 +10,13 @@ const ropeLengthValue = document.getElementById('rope-length-value');
 const ropeShortenBtn = document.getElementById('rope-shorten-btn');
 const ropeLengthenBtn = document.getElementById('rope-lengthen-btn');
 const resetBtn = document.getElementById('reset-btn');
-const replayBtn = document.getElementById('replay-btn');
-const levelOverlay = document.getElementById('level-complete-overlay');
+const levelOverlay = document.getElementById('level-overlay');
+const overlayCard = document.getElementById('overlay-card');
+const overlayEyebrow = document.getElementById('overlay-eyebrow');
+const overlayTitle = document.getElementById('overlay-title');
+const overlaySubtitle = document.getElementById('overlay-subtitle');
+const overlayPrimaryBtn = document.getElementById('overlay-primary-btn');
+const overlaySecondaryBtn = document.getElementById('overlay-secondary-btn');
 const statTimeEl = document.getElementById('stat-time');
 const statRingsEl = document.getElementById('stat-rings');
 const statSwitchesEl = document.getElementById('stat-switches');
@@ -89,6 +94,10 @@ const COLORS = {
   targetBright: '#6ee7b7',
   ringColor: '#38bdf8',
   ringGlow: 'rgba(56, 189, 248, 0.35)',
+  hazardPrimary: '#f43f5e',
+  hazardDark: '#881337',
+  hazardStripe: 'rgba(253, 164, 175, 0.38)',
+  hazardGlow: 'rgba(244, 63, 94, 0.4)',
 };
 
 // Playable area inside the outer wall margin (used for collision/clamping).
@@ -101,100 +110,200 @@ const bounds = Object.freeze({
   height: WORLD_HEIGHT - WALL_PADDING * 2,
 });
 
-// Level 1: Low-hazard Training Room configuration
-const LEVEL_1 = Object.freeze({
-  number: 1,
-  name: 'Training Room',
-  startAnchorIndex: 0,
-  startRopeLength: ROPE_LENGTH_DEFAULT,
-  startAngle: 0.32, // gentle initial swing above the start platform
-  anchors: [
-    { id: 1, x: 165, y: bounds.top + 56 },
-    { id: 2, x: 330, y: bounds.top + 56 },
-    { id: 3, x: 480, y: bounds.top + 56 },
-    { id: 4, x: 630, y: bounds.top + 56 },
-    { id: 5, x: 775, y: bounds.top + 56 },
-  ],
-  platforms: [
-    {
-      id: 'start-pad',
-      label: 'START',
-      x: 80,
-      y: 400,
-      width: 170,
-      height: 22,
-      restitution: 0.62,
-      friction: 0.92,
+// Level definitions
+const LEVELS = [
+  Object.freeze({
+    number: 1,
+    name: 'Training Room',
+    timeLimit: 45,
+    startAnchorIndex: 0,
+    startRopeLength: ROPE_LENGTH_DEFAULT,
+    startAngle: 0.32, // gentle initial swing above the start platform
+    anchors: [
+      { id: 1, x: 165, y: bounds.top + 56 },
+      { id: 2, x: 330, y: bounds.top + 56 },
+      { id: 3, x: 480, y: bounds.top + 56 },
+      { id: 4, x: 630, y: bounds.top + 56 },
+      { id: 5, x: 775, y: bounds.top + 56 },
+    ],
+    platforms: [
+      {
+        id: 'start-pad',
+        label: 'START',
+        x: 80,
+        y: 400,
+        width: 170,
+        height: 22,
+        restitution: 0.62,
+        friction: 0.92,
+      },
+      {
+        id: 'safety-pad',
+        label: '',
+        x: 385,
+        y: 465,
+        width: 190,
+        height: 22,
+        restitution: 0.62,
+        friction: 0.91,
+      },
+      {
+        id: 'target-pad',
+        label: 'GOAL',
+        x: 690,
+        y: 335,
+        width: 170,
+        height: 22,
+        restitution: 0.6,
+        friction: 0.92,
+      },
+    ],
+    bumpers: [
+      {
+        id: 'training-bumper',
+        x: 480,
+        y: 325,
+        radius: 20,
+        restitution: 0.82,
+        bounceBoost: 65,
+      },
+    ],
+    hazards: [
+      {
+        id: 'floor-hazard-left',
+        x: 265,
+        y: bounds.bottom - 14,
+        width: 105,
+        height: 14,
+      },
+      {
+        id: 'floor-hazard-right',
+        x: 585,
+        y: bounds.bottom - 14,
+        width: 95,
+        height: 14,
+      },
+    ],
+    rings: [
+      { id: 1, x: 330, y: 265, radius: 22 },
+      { id: 2, x: 565, y: 220, radius: 22 },
+    ],
+    target: { x: 775, y: 240, radius: 36 },
+    hints: {
+      anchor: { text: '1. Switch or drag anchors (1–5 / ← →)', x: 405, y: bounds.top + 106 },
+      length: { text: '2. Adjust rope length (−/+ / ↑ ↓) to hit TARGET', x: 655, y: 165 },
     },
-    {
-      id: 'safety-pad',
-      label: '',
-      x: 385,
-      y: 465,
-      width: 190,
-      height: 22,
-      restitution: 0.62,
-      friction: 0.91,
+  }),
+  Object.freeze({
+    number: 2,
+    name: 'Pendulum Gap',
+    timeLimit: 40,
+    startAnchorIndex: 0,
+    startRopeLength: 210,
+    startAngle: 0.28,
+    anchors: [
+      { id: 1, x: 155, y: bounds.top + 56 },
+      { id: 2, x: 320, y: bounds.top + 76 },
+      { id: 3, x: 480, y: bounds.top + 56 },
+      { id: 4, x: 645, y: bounds.top + 72 },
+      { id: 5, x: 800, y: bounds.top + 56 },
+    ],
+    platforms: [
+      {
+        id: 'start-pad',
+        label: 'START',
+        x: 65,
+        y: 400,
+        width: 170,
+        height: 22,
+        restitution: 0.62,
+        friction: 0.92,
+      },
+      {
+        id: 'divider-wall',
+        label: '',
+        x: 468,
+        y: 275,
+        width: 24,
+        height: 289,
+        restitution: 0.68,
+        friction: 0.9,
+      },
+      {
+        id: 'target-pad',
+        label: 'GOAL',
+        x: 715,
+        y: 315,
+        width: 170,
+        height: 22,
+        restitution: 0.6,
+        friction: 0.92,
+      },
+    ],
+    bumpers: [
+      {
+        id: 'bumper-west',
+        x: 315,
+        y: 335,
+        radius: 20,
+        restitution: 0.88,
+        bounceBoost: 95,
+      },
+      {
+        id: 'bumper-east',
+        x: 645,
+        y: 300,
+        radius: 20,
+        restitution: 0.88,
+        bounceBoost: 95,
+      },
+    ],
+    hazards: [
+      {
+        id: 'gap-hazard-west',
+        x: 245,
+        y: bounds.bottom - 16,
+        width: 223,
+        height: 16,
+      },
+      {
+        id: 'gap-hazard-east',
+        x: 492,
+        y: bounds.bottom - 16,
+        width: 223,
+        height: 16,
+      },
+    ],
+    rings: [
+      { id: 1, x: 320, y: 250, radius: 21 },
+      { id: 2, x: 480, y: 195, radius: 21 },
+      { id: 3, x: 645, y: 218, radius: 21 },
+    ],
+    target: { x: 800, y: 220, radius: 34 },
+    hints: {
+      anchor: { text: 'Shorten rope to swing over the center wall', x: 480, y: bounds.top + 106 },
+      length: null,
     },
-    {
-      id: 'target-pad',
-      label: 'GOAL',
-      x: 690,
-      y: 335,
-      width: 170,
-      height: 22,
-      restitution: 0.6,
-      friction: 0.92,
-    },
-  ],
-  bumpers: [
-    {
-      id: 'training-bumper',
-      x: 480,
-      y: 325,
-      radius: 20,
-      restitution: 0.82,
-      bounceBoost: 65,
-    },
-  ],
-  rings: [
-    { id: 1, x: 330, y: 265, radius: 22 },
-    { id: 2, x: 565, y: 220, radius: 22 },
-  ],
-  target: { x: 775, y: 240, radius: 36 },
-});
+  }),
+];
 
-// Mutable runtime stage objects cloned from LEVEL_1
-const anchors = LEVEL_1.anchors.map((a) => ({
-  id: a.id,
-  x: a.x,
-  y: a.y,
-  radius: ANCHOR_RADIUS,
-  pulse: 0,
-}));
+let currentLevelIndex = 0;
 
-const platforms = LEVEL_1.platforms.map((p) => ({
-  ...p,
-  type: 'platform',
-  hitFlash: 0,
-}));
+function getCurrentLevel() {
+  return LEVELS[currentLevelIndex];
+}
 
-const bumpers = LEVEL_1.bumpers.map((b) => ({
-  ...b,
-  type: 'bumper',
-  hitFlash: 0,
-}));
-
-const trainingRings = LEVEL_1.rings.map((r) => ({
-  ...r,
-  collected: false,
-  collectAnim: 0,
-}));
+// Mutable runtime stage arrays populated from the active level definition
+const anchors = [];
+const platforms = [];
+const bumpers = [];
+const hazards = [];
+const trainingRings = [];
 
 const targetZone = {
-  x: LEVEL_1.target.x,
-  y: LEVEL_1.target.y,
-  radius: LEVEL_1.target.radius,
+  x: 0,
+  y: 0,
+  radius: 36,
   inside: false,
   centered: false,
   reached: false,
@@ -205,8 +314,10 @@ const targetZone = {
 };
 
 const levelState = {
-  status: 'playing', // 'playing' | 'complete'
+  status: 'playing', // 'playing' | 'complete' | 'failed' | 'transitioning'
+  failReason: '',
   elapsedTime: 0,
+  timeLimit: 45,
   anchorSwitches: 0,
   ringsCollected: 0,
   usedAnchorControl: false,
@@ -214,6 +325,60 @@ const levelState = {
   pulsePhase: 0,
   particles: [],
 };
+
+const transition = {
+  active: false,
+  phase: 'idle', // 'fade-out' | 'hold' | 'fade-in' | 'idle'
+  timer: 0,
+  alpha: 0,
+  targetLevelIndex: 0,
+};
+
+function populateStageFromLevel(levelDef) {
+  anchors.length = 0;
+  levelDef.anchors.forEach((a, i) => {
+    anchors.push({
+      id: a.id,
+      x: a.x,
+      y: a.y,
+      radius: ANCHOR_RADIUS,
+      pulse: i === levelDef.startAnchorIndex ? 1 : 0,
+    });
+  });
+
+  platforms.length = 0;
+  levelDef.platforms.forEach((p) => {
+    platforms.push({ ...p, type: 'platform', hitFlash: 0 });
+  });
+
+  bumpers.length = 0;
+  levelDef.bumpers.forEach((b) => {
+    bumpers.push({ ...b, type: 'bumper', hitFlash: 0 });
+  });
+
+  hazards.length = 0;
+  levelDef.hazards.forEach((h) => {
+    hazards.push({ ...h, hitFlash: 0 });
+  });
+
+  trainingRings.length = 0;
+  levelDef.rings.forEach((r) => {
+    trainingRings.push({ ...r, collected: false, collectAnim: 0 });
+  });
+
+  targetZone.x = levelDef.target.x;
+  targetZone.y = levelDef.target.y;
+  targetZone.radius = levelDef.target.radius;
+  targetZone.inside = false;
+  targetZone.centered = false;
+  targetZone.reached = false;
+  targetZone.distanceToPlayer = Infinity;
+  targetZone.hitFlash = 0;
+  targetZone.holdTime = 0;
+  targetZone.progress = 0;
+}
+
+populateStageFromLevel(getCurrentLevel());
 
 const wallFlashes = {
   left: 0,
@@ -223,7 +388,7 @@ const wallFlashes = {
 };
 
 const anchorButtons = [];
-let activeAnchorIndex = LEVEL_1.startAnchorIndex;
+let activeAnchorIndex = getCurrentLevel().startAnchorIndex;
 let hoveredAnchorIndex = -1;
 
 function getActiveAnchor() {
@@ -231,12 +396,13 @@ function getActiveAnchor() {
 }
 
 const initialAnchor = getActiveAnchor();
+const initialLevel = getCurrentLevel();
 
 // Main movable game object (position, size, velocity, and collision properties).
 const player = {
   // Position (center in logical world coordinates)
-  x: initialAnchor.x + Math.sin(LEVEL_1.startAngle) * LEVEL_1.startRopeLength,
-  y: initialAnchor.y + Math.cos(LEVEL_1.startAngle) * LEVEL_1.startRopeLength,
+  x: initialAnchor.x + Math.sin(initialLevel.startAngle) * initialLevel.startRopeLength,
+  y: initialAnchor.y + Math.cos(initialLevel.startAngle) * initialLevel.startRopeLength,
 
   // Size
   radius: PLAYER_RADIUS,
@@ -425,15 +591,47 @@ function spawnBurst(x, y, color, count = 18, speed = 220) {
   }
 }
 
-function completeLevel() {
-  if (levelState.status === 'complete') return;
+function clearHeldControls() {
+  input.keyShorten = false;
+  input.keyLengthen = false;
+  input.keyLeft = false;
+  input.keyRight = false;
+  input.btnShorten = false;
+  input.btnLengthen = false;
+  drag.mode = null;
+  drag.pointerId = null;
+  drag.anchorIndex = -1;
+  drag.moved = false;
+}
 
-  levelState.status = 'complete';
-  targetZone.reached = true;
-  targetZone.progress = 1;
-  targetZone.hitFlash = 1;
-  spawnBurst(targetZone.x, targetZone.y, COLORS.targetBright, 28, 280);
-  spawnBurst(targetZone.x, targetZone.y, '#38bdf8', 16, 180);
+function showLevelOverlay(mode) {
+  const levelDef = getCurrentLevel();
+  const isFailed = mode === 'failed';
+  const hasNextLevel = currentLevelIndex + 1 < LEVELS.length;
+
+  overlayCard.classList.toggle('is-failed', isFailed);
+  overlayCard.classList.toggle('is-complete', !isFailed);
+  overlayEyebrow.textContent = `Level ${levelDef.number} · ${levelDef.name}`;
+
+  if (isFailed) {
+    overlayTitle.textContent = 'Level Failed';
+    overlaySubtitle.textContent = levelState.failReason;
+    overlaySubtitle.hidden = false;
+    overlayPrimaryBtn.textContent = 'Retry Level';
+    overlaySecondaryBtn.hidden = currentLevelIndex === 0;
+    overlaySecondaryBtn.textContent = 'Back to Level 1';
+  } else {
+    overlayTitle.textContent = hasNextLevel ? 'Target Reached!' : 'All Levels Clear!';
+    overlaySubtitle.textContent = hasNextLevel
+      ? `Up next: Level ${LEVELS[currentLevelIndex + 1].number} · ${LEVELS[currentLevelIndex + 1].name}`
+      : 'You conquered both rope physics stages.';
+    overlaySubtitle.hidden = false;
+    overlayPrimaryBtn.textContent = hasNextLevel
+      ? `Next Level: Level ${LEVELS[currentLevelIndex + 1].number} →`
+      : 'Play Level 1 Again';
+    overlaySecondaryBtn.hidden = false;
+    overlaySecondaryBtn.textContent = `Replay Level ${levelDef.number}`;
+  }
 
   statTimeEl.textContent = `${levelState.elapsedTime.toFixed(1)}s`;
   statRingsEl.textContent = `${levelState.ringsCollected} / ${trainingRings.length}`;
@@ -441,38 +639,44 @@ function completeLevel() {
   levelOverlay.hidden = false;
 }
 
-function resetLevel() {
-  // Restore anchors to Level 1 positions
-  LEVEL_1.anchors.forEach((def, i) => {
-    anchors[i].x = def.x;
-    anchors[i].y = def.y;
-    anchors[i].pulse = i === LEVEL_1.startAnchorIndex ? 1 : 0;
-  });
+function completeLevel() {
+  if (levelState.status !== 'playing') return;
 
-  // Restore stage element flashes
-  platforms.forEach((p) => { p.hitFlash = 0; });
-  bumpers.forEach((b) => { b.hitFlash = 0; });
+  levelState.status = 'complete';
+  targetZone.reached = true;
+  targetZone.progress = 1;
+  targetZone.hitFlash = 1;
+  clearHeldControls();
+  spawnBurst(targetZone.x, targetZone.y, COLORS.targetBright, 28, 280);
+  spawnBurst(targetZone.x, targetZone.y, '#38bdf8', 16, 180);
+  showLevelOverlay('complete');
+}
+
+function failLevel(reason) {
+  if (levelState.status !== 'playing') return;
+
+  levelState.status = 'failed';
+  levelState.failReason = reason;
+  clearHeldControls();
+  spawnBurst(player.x, player.y, COLORS.hazardPrimary, 24, 240);
+  showLevelOverlay('failed');
+}
+
+function loadLevel(index) {
+  currentLevelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+  const levelDef = getCurrentLevel();
+
+  populateStageFromLevel(levelDef);
   wallFlashes.left = 0;
   wallFlashes.right = 0;
   wallFlashes.top = 0;
   wallFlashes.bottom = 0;
 
-  // Restore training rings and target
-  trainingRings.forEach((r) => {
-    r.collected = false;
-    r.collectAnim = 0;
-  });
-  targetZone.inside = false;
-  targetZone.centered = false;
-  targetZone.reached = false;
-  targetZone.distanceToPlayer = Infinity;
-  targetZone.hitFlash = 0;
-  targetZone.holdTime = 0;
-  targetZone.progress = 0;
-
   // Reset level progress state
   levelState.status = 'playing';
+  levelState.failReason = '';
   levelState.elapsedTime = 0;
+  levelState.timeLimit = levelDef.timeLimit;
   levelState.anchorSwitches = 0;
   levelState.ringsCollected = 0;
   levelState.usedAnchorControl = false;
@@ -481,12 +685,12 @@ function resetLevel() {
   levelOverlay.hidden = true;
 
   // Reset anchor, rope, and orb
-  activeAnchorIndex = LEVEL_1.startAnchorIndex;
+  activeAnchorIndex = levelDef.startAnchorIndex;
   rope.anchor = anchors[activeAnchorIndex];
-  setRopeLength(LEVEL_1.startRopeLength, true);
+  setRopeLength(levelDef.startRopeLength, true);
 
-  player.x = rope.anchor.x + Math.sin(LEVEL_1.startAngle) * LEVEL_1.startRopeLength;
-  player.y = rope.anchor.y + Math.cos(LEVEL_1.startAngle) * LEVEL_1.startRopeLength;
+  player.x = rope.anchor.x + Math.sin(levelDef.startAngle) * levelDef.startRopeLength;
+  player.y = rope.anchor.y + Math.cos(levelDef.startAngle) * levelDef.startRopeLength;
   player.vx = 0;
   player.vy = 0;
   player.ax = 0;
@@ -497,19 +701,89 @@ function resetLevel() {
   player.collision.contactLabel = 'none';
   player.collision.lastContactTimer = 0;
 
-  drag.mode = null;
-  drag.pointerId = null;
-  drag.anchorIndex = -1;
-  drag.moved = false;
+  clearHeldControls();
+  hoveredAnchorIndex = -1;
 
   rope.tensionForce = 0;
   rope.displayTension = 0;
   rope.tension = 0;
   rope.isTaut = true;
 
+  document.title = `Rope Physics — Level ${levelDef.number}: ${levelDef.name}`;
+  initAnchorButtons();
   initRopeNodes();
-  updateAnchorButtonsUI();
   updateRopeControlsUI();
+}
+
+function resetLevel() {
+  transition.active = false;
+  transition.phase = 'idle';
+  transition.alpha = 0;
+  loadLevel(currentLevelIndex);
+}
+
+function startLevelTransition(nextIndex) {
+  if (transition.active) return;
+  levelOverlay.hidden = true;
+  clearHeldControls();
+  levelState.status = 'transitioning';
+  transition.active = true;
+  transition.phase = 'fade-out';
+  transition.timer = 0;
+  transition.alpha = 0;
+  transition.targetLevelIndex = nextIndex;
+}
+
+function updateTransition(dt) {
+  if (!transition.active) return;
+
+  transition.timer += dt;
+  const fadeOutDur = 0.28;
+  const holdDur = 0.65;
+  const fadeInDur = 0.35;
+
+  if (transition.phase === 'fade-out') {
+    transition.alpha = Math.min(1, transition.timer / fadeOutDur);
+    if (transition.timer >= fadeOutDur) {
+      loadLevel(transition.targetLevelIndex);
+      levelState.status = 'transitioning';
+      transition.phase = 'hold';
+      transition.timer = 0;
+      transition.alpha = 1;
+    }
+  } else if (transition.phase === 'hold') {
+    transition.alpha = 1;
+    if (transition.timer >= holdDur) {
+      transition.phase = 'fade-in';
+      transition.timer = 0;
+    }
+  } else if (transition.phase === 'fade-in') {
+    transition.alpha = Math.max(0, 1 - transition.timer / fadeInDur);
+    if (transition.timer >= fadeInDur) {
+      transition.active = false;
+      transition.phase = 'idle';
+      transition.alpha = 0;
+      levelState.status = 'playing';
+    }
+  }
+}
+
+/**
+ * Checks whether the movable entity touches any hazard strip in the current level.
+ */
+function checkHazardCollision(entity) {
+  for (let i = 0; i < hazards.length; i++) {
+    const h = hazards[i];
+    const closestX = Math.max(h.x, Math.min(entity.x, h.x + h.width));
+    const closestY = Math.max(h.y, Math.min(entity.y, h.y + h.height));
+    const dx = entity.x - closestX;
+    const dy = entity.y - closestY;
+    if (dx * dx + dy * dy <= entity.radius * entity.radius) {
+      h.hitFlash = 1;
+      return h;
+    }
+  }
+  return null;
 }
 
 /**
@@ -527,8 +801,13 @@ function updateObjectives(dt, substepHit = null) {
   if (targetZone.hitFlash > 0) {
     targetZone.hitFlash = Math.max(0, targetZone.hitFlash - dt * 2.2);
   }
+  for (let i = 0; i < hazards.length; i++) {
+    if (hazards[i].hitFlash > 0) {
+      hazards[i].hitFlash = Math.max(0, hazards[i].hitFlash - dt * 3);
+    }
+  }
 
-  // Update celebration / pickup particles
+  // Update celebration / pickup / fail particles
   for (let i = levelState.particles.length - 1; i >= 0; i--) {
     const pt = levelState.particles[i];
     pt.life -= dt;
@@ -562,13 +841,26 @@ function updateObjectives(dt, substepHit = null) {
 
   levelState.elapsedTime += dt;
 
+  // Failure condition 1: Time limit expired
+  if (levelState.elapsedTime >= levelState.timeLimit) {
+    levelState.elapsedTime = levelState.timeLimit;
+    failLevel('Time ran out before reaching the target.');
+    return;
+  }
+
+  // Failure condition 2: Contact with floor hazard strip
+  const hitHazard = checkHazardCollision(player);
+  if (hitHazard) {
+    failLevel('The object hit a floor hazard.');
+    return;
+  }
+
   const check = checkTargetZone(player, targetZone);
   targetZone.distanceToPlayer = check.distance;
   targetZone.inside = check.inside || Boolean(substepHit && substepHit.inside);
   targetZone.centered = check.centered || Boolean(substepHit && substepHit.centered);
 
   if (targetZone.inside) {
-    // Deep bullseye alignment locks in faster for crisp feedback
     const fillRate = targetZone.centered ? 1.75 : 1.0;
     targetZone.holdTime = Math.min(TARGET_HOLD_DURATION, targetZone.holdTime + dt * fillRate);
   } else {
@@ -1153,6 +1445,18 @@ function updateRopeVisualNodes(dt) {
 }
 
 function update(dt) {
+  if (transition.active) {
+    updateTransition(dt);
+    updateObjectives(dt);
+    return;
+  }
+
+  // Freeze physics while completion/failure modal is displayed
+  if (levelState.status !== 'playing') {
+    updateObjectives(dt);
+    return;
+  }
+
   // Decay selection pulse animations on anchors and hit flashes on stage elements
   for (let i = 0; i < anchors.length; i++) {
     if (anchors[i].pulse > 0) {
@@ -1506,19 +1810,87 @@ function drawPlatforms() {
 }
 
 function drawTrainingGuidePath() {
+  const levelDef = getCurrentLevel();
   // Subtle dashed route connecting start -> rings -> target
   ctx.save();
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.16)';
   ctx.lineWidth = 2;
   ctx.setLineDash([6, 10]);
   ctx.beginPath();
-  ctx.moveTo(LEVEL_1.anchors[0].x, LEVEL_1.anchors[0].y + LEVEL_1.startRopeLength);
+  ctx.moveTo(
+    levelDef.anchors[levelDef.startAnchorIndex].x,
+    levelDef.anchors[levelDef.startAnchorIndex].y + levelDef.startRopeLength
+  );
   for (let i = 0; i < trainingRings.length; i++) {
     ctx.lineTo(trainingRings[i].x, trainingRings[i].y);
   }
   ctx.lineTo(targetZone.x, targetZone.y);
   ctx.stroke();
   ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function drawHazards() {
+  for (let i = 0; i < hazards.length; i++) {
+    const h = hazards[i];
+    ctx.save();
+
+    if (h.hitFlash > 0) {
+      ctx.shadowColor = COLORS.hazardGlow;
+      ctx.shadowBlur = 18 * h.hitFlash;
+    }
+
+    // Hazard base fill
+    ctx.fillStyle = h.hitFlash > 0.1 ? COLORS.hazardPrimary : COLORS.hazardDark;
+    ctx.beginPath();
+    ctx.rect(h.x, h.y, h.width, h.height);
+    ctx.fill();
+
+    // Diagonal warning stripes clipped inside hazard strip
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(h.x, h.y, h.width, h.height);
+    ctx.clip();
+    ctx.strokeStyle = COLORS.hazardStripe;
+    ctx.lineWidth = 6;
+    for (let sx = h.x - h.height; sx < h.x + h.width + h.height; sx += 16) {
+      ctx.beginPath();
+      ctx.moveTo(sx, h.y + h.height + 2);
+      ctx.lineTo(sx + h.height + 4, h.y - 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Glowing top warning edge
+    ctx.strokeStyle = COLORS.hazardPrimary;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(h.x, h.y + 1);
+    ctx.lineTo(h.x + h.width, h.y + 1);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+function drawTransitionOverlay() {
+  if (!transition.active && transition.alpha <= 0.005) return;
+
+  const levelDef = getCurrentLevel();
+  ctx.save();
+  ctx.globalAlpha = transition.alpha;
+  ctx.fillStyle = '#0b1120';
+  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 13px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillText(`LEVEL ${levelDef.number}`, WORLD_WIDTH / 2, WORLD_HEIGHT / 2 - 20);
+
+  ctx.font = '700 32px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillText(levelDef.name, WORLD_WIDTH / 2, WORLD_HEIGHT / 2 + 12);
   ctx.restore();
 }
 
@@ -1706,17 +2078,30 @@ function drawParticles() {
 }
 
 function drawLevelBadgeAndHints() {
-  // Compact Level 1 badge at top-right inside playfield
-  const badgeW = 196;
+  const levelDef = getCurrentLevel();
+  const timeLeft = Math.max(0, levelState.timeLimit - levelState.elapsedTime);
+  const timeColor =
+    levelState.status === 'complete'
+      ? '#6ee7b7'
+      : levelState.status === 'failed' || timeLeft <= 5
+        ? '#fb7185'
+        : timeLeft <= 10
+          ? '#fbbf24'
+          : '#e2e8f0';
+
+  // Compact level badge at top-right inside playfield
+  const badgeW = 204;
   const badgeH = 70;
   const bx = bounds.right - badgeW - 14;
   const by = bounds.top + 14;
 
   ctx.save();
   ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-  ctx.strokeStyle = targetZone.reached
-    ? 'rgba(52, 211, 153, 0.5)'
-    : 'rgba(148, 163, 184, 0.18)';
+  ctx.strokeStyle = levelState.status === 'failed'
+    ? 'rgba(244, 63, 94, 0.55)'
+    : targetZone.reached
+      ? 'rgba(52, 211, 153, 0.5)'
+      : 'rgba(148, 163, 184, 0.18)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.roundRect(bx, by, badgeW, badgeH, 8);
@@ -1727,11 +2112,11 @@ function drawLevelBadgeAndHints() {
   ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#7dd3fc';
-  ctx.fillText(`LEVEL ${LEVEL_1.number}`, bx + 12, by + 9);
+  ctx.fillText(`LEVEL ${levelDef.number}/${LEVELS.length}`, bx + 12, by + 9);
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#cbd5e1';
-  ctx.fillText(LEVEL_1.name.toUpperCase(), bx + badgeW - 12, by + 9);
+  ctx.fillText(levelDef.name.toUpperCase(), bx + badgeW - 12, by + 9);
 
   ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
   ctx.textAlign = 'left';
@@ -1739,38 +2124,45 @@ function drawLevelBadgeAndHints() {
   ctx.fillText(`Rings ${levelState.ringsCollected}/${trainingRings.length}`, bx + 12, by + 29);
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = levelState.status === 'complete' ? '#6ee7b7' : '#e2e8f0';
-  ctx.fillText(`${levelState.elapsedTime.toFixed(1)}s`, bx + badgeW - 12, by + 29);
+  ctx.fillStyle = timeColor;
+  ctx.fillText(`${timeLeft.toFixed(1)}s left`, bx + badgeW - 12, by + 29);
 
   // Target detection status row
-  const targetLabel = targetZone.reached
-    ? 'REACHED ✓'
-    : targetZone.inside
-      ? `HOLD ${Math.round(targetZone.progress * 100)}%`
-      : 'SEEKING';
+  const targetLabel =
+    levelState.status === 'failed'
+      ? 'FAILED'
+      : targetZone.reached
+        ? 'REACHED ✓'
+        : targetZone.inside
+          ? `HOLD ${Math.round(targetZone.progress * 100)}%`
+          : 'SEEKING';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#94a3b8';
   ctx.fillText('Target', bx + 12, by + 48);
   ctx.textAlign = 'right';
-  ctx.fillStyle = targetZone.reached || targetZone.inside ? '#6ee7b7' : '#34d399';
+  ctx.fillStyle = levelState.status === 'failed'
+    ? '#fb7185'
+    : targetZone.reached || targetZone.inside
+      ? '#6ee7b7'
+      : '#34d399';
   ctx.fillText(targetLabel, bx + badgeW - 12, by + 48);
   ctx.restore();
 
   // Gentle diegetic prompts that fade away once the player tries each control
-  if (levelState.status !== 'playing') return;
+  if (levelState.status !== 'playing' || !levelDef.hints) return;
 
   ctx.save();
   ctx.font = '500 12px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
-  if (!levelState.usedAnchorControl) {
+  if (levelDef.hints.anchor && !levelState.usedAnchorControl) {
     ctx.fillStyle = 'rgba(186, 230, 253, 0.8)';
-    ctx.fillText('1. Switch or drag anchors (1–5 / ← →)', 405, bounds.top + 106);
+    ctx.fillText(levelDef.hints.anchor.text, levelDef.hints.anchor.x, levelDef.hints.anchor.y);
   }
-  if (!levelState.usedLengthControl) {
+  if (levelDef.hints.length && !levelState.usedLengthControl) {
     ctx.fillStyle = 'rgba(167, 243, 208, 0.8)';
-    ctx.fillText('2. Adjust rope length (−/+ / ↑ ↓) to hit TARGET', 655, 165);
+    ctx.fillText(levelDef.hints.length.text, levelDef.hints.length.x, levelDef.hints.length.y);
   }
   ctx.restore();
 }
@@ -2135,6 +2527,7 @@ function render() {
   drawBackground();
   drawTrainingGuidePath();
   drawBoundaries();
+  drawHazards();
   drawPlatforms();
   drawBumpers();
   drawTrainingRings();
@@ -2146,6 +2539,7 @@ function render() {
   drawParticles();
   drawPhysicsTelemetry();
   drawLevelBadgeAndHints();
+  drawTransitionOverlay();
 }
 
 function loop(timestamp) {
@@ -2192,7 +2586,29 @@ function bindHoldButton(button, inputFlag, stepDelta) {
 bindHoldButton(ropeShortenBtn, 'btnShorten', -20);
 bindHoldButton(ropeLengthenBtn, 'btnLengthen', 20);
 resetBtn.addEventListener('click', resetLevel);
-replayBtn.addEventListener('click', resetLevel);
+
+function handleOverlayPrimaryAction() {
+  if (levelState.status === 'failed') {
+    resetLevel();
+  } else if (levelState.status === 'complete') {
+    if (currentLevelIndex + 1 < LEVELS.length) {
+      startLevelTransition(currentLevelIndex + 1);
+    } else {
+      startLevelTransition(0);
+    }
+  }
+}
+
+function handleOverlaySecondaryAction() {
+  if (levelState.status === 'failed' && currentLevelIndex > 0) {
+    startLevelTransition(0);
+  } else {
+    resetLevel();
+  }
+}
+
+overlayPrimaryBtn.addEventListener('click', handleOverlayPrimaryAction);
+overlaySecondaryBtn.addEventListener('click', handleOverlaySecondaryAction);
 
 canvas.addEventListener('wheel', (event) => {
   event.preventDefault();
@@ -2201,6 +2617,7 @@ canvas.addEventListener('wheel', (event) => {
 }, { passive: false });
 
 canvas.addEventListener('pointerdown', (event) => {
+  if (levelState.status !== 'playing') return;
   const pt = screenToWorld(event.clientX, event.clientY);
 
   // 1. Prioritize grabbing the movable player orb
@@ -2295,14 +2712,22 @@ canvas.addEventListener('pointerleave', () => {
 window.addEventListener('keydown', (event) => {
   if (event.target === ropeLengthSlider) return;
 
-  // Number keys 1-5 select anchors directly
-  if (event.key >= '1' && event.key <= String(anchors.length)) {
-    selectAnchor(Number(event.key) - 1);
+  if (event.key === 'r' || event.key === 'R') {
+    resetLevel();
     return;
   }
 
-  if (event.key === 'r' || event.key === 'R') {
-    resetLevel();
+  if (event.key === 'Enter' && (levelState.status === 'complete' || levelState.status === 'failed')) {
+    event.preventDefault();
+    handleOverlayPrimaryAction();
+    return;
+  }
+
+  if (levelState.status !== 'playing') return;
+
+  // Number keys 1-5 select anchors directly
+  if (event.key >= '1' && event.key <= String(anchors.length)) {
+    selectAnchor(Number(event.key) - 1);
     return;
   }
 
@@ -2352,8 +2777,6 @@ resizeObserver.observe(shell);
 window.addEventListener('resize', resizeCanvas);
 
 // Initialize
-initAnchorButtons();
-setRopeLength(LEVEL_1.startRopeLength, true);
-initRopeNodes();
+loadLevel(0);
 resizeCanvas();
 requestAnimationFrame(loop);

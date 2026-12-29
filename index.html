@@ -3,18 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rope Physics — Level 1: Training Room</title>
+  <title>Rope Physics</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <main class="game-shell">
     <div class="stage-frame">
-      <canvas id="canvas" aria-label="Level 1 Training Room 2D rope physics game area"></canvas>
+      <canvas id="canvas" aria-label="2D rope physics game area"></canvas>
 
-      <div id="level-complete-overlay" class="level-overlay" hidden aria-live="polite">
-        <div class="overlay-card">
-          <p class="overlay-eyebrow">Level 1 &middot; Training Room</p>
-          <h2 class="overlay-title">Target Reached!</h2>
+      <div id="level-overlay" class="level-overlay" hidden aria-live="polite">
+        <div id="overlay-card" class="overlay-card is-complete">
+          <p id="overlay-eyebrow" class="overlay-eyebrow">Level 1 &middot; Training Room</p>
+          <h2 id="overlay-title" class="overlay-title">Level Complete!</h2>
+          <p id="overlay-subtitle" class="overlay-subtitle" hidden></p>
           <div class="overlay-stats">
             <div class="stat-item">
               <span class="stat-label">Time</span>
@@ -29,7 +30,10 @@
               <span id="stat-switches" class="stat-value">0</span>
             </div>
           </div>
-          <button id="replay-btn" class="primary-btn" type="button">Play Again</button>
+          <div class="overlay-actions">
+            <button id="overlay-primary-btn" class="primary-btn" type="button">Next Level &rarr;</button>
+            <button id="overlay-secondary-btn" class="secondary-btn" type="button">Replay Level</button>
+          </div>
         </div>
       </div>
     </div>
@@ -73,9 +77,9 @@
         id="reset-btn"
         class="reset-btn"
         type="button"
-        aria-label="Reset Level 1"
-        title="Reset Level 1 (R)"
-      >&#8635; Reset</button>
+        aria-label="Restart current level"
+        title="Restart level (R)"
+      >&#8635; Restart</button>
     </div>
   </main>
   <script src="script.js"></script>
