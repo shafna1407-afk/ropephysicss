@@ -67,6 +67,16 @@ const COLORS = {
   playerStroke: '#e0f2fe',
   playerCollideStroke: '#fbbf24',
   playerGlow: 'rgba(56, 189, 248, 0.28)',
+  platformFillTop: '#24324d',
+  platformFillBottom: '#1a253a',
+  platformBorder: 'rgba(148, 163, 184, 0.45)',
+  platformTopAccent: 'rgba(125, 211, 252, 0.45)',
+  platformHitGlow: '#fbbf24',
+  bumperFill: '#1e293b',
+  bumperRing: '#38bdf8',
+  bumperCore: '#0ea5e9',
+  bumperHit: '#fbbf24',
+  wallHit: 'rgba(251, 191, 36, 0.85)',
 };
 
 // Playable area inside the outer wall margin (used for collision/clamping).
@@ -87,6 +97,73 @@ const anchors = [
   { id: 4, x: 630, y: bounds.top + 60, radius: ANCHOR_RADIUS, pulse: 0 },
   { id: 5, x: 780, y: bounds.top + 88, radius: ANCHOR_RADIUS, pulse: 0 },
 ];
+
+// Stage elements: solid rectangular platforms and circular bumpers.
+const platforms = [
+  {
+    id: 'platform-left',
+    type: 'platform',
+    x: 70,
+    y: 360,
+    width: 170,
+    height: 22,
+    restitution: 0.65,
+    friction: 0.92,
+    hitFlash: 0,
+  },
+  {
+    id: 'platform-right',
+    type: 'platform',
+    x: 720,
+    y: 330,
+    width: 170,
+    height: 22,
+    restitution: 0.65,
+    friction: 0.92,
+    hitFlash: 0,
+  },
+  {
+    id: 'platform-center',
+    type: 'platform',
+    x: 385,
+    y: 470,
+    width: 190,
+    height: 22,
+    restitution: 0.6,
+    friction: 0.9,
+    hitFlash: 0,
+  },
+];
+
+const bumpers = [
+  {
+    id: 'bumper-left',
+    type: 'bumper',
+    x: 285,
+    y: 270,
+    radius: 22,
+    restitution: 0.92,
+    bounceBoost: 110,
+    hitFlash: 0,
+  },
+  {
+    id: 'bumper-right',
+    type: 'bumper',
+    x: 675,
+    y: 270,
+    radius: 22,
+    restitution: 0.92,
+    bounceBoost: 110,
+    hitFlash: 0,
+  },
+];
+
+const wallFlashes = {
+  left: 0,
+  right: 0,
+  top: 0,
+  bottom: 0,
+};
 
 const anchorButtons = [];
 let activeAnchorIndex = 2;
@@ -125,12 +202,16 @@ const player = {
     friction: 0.98,
     layer: 'player',
     isColliding: false,
+    contactType: null, // 'wall' | 'platform' | 'bumper' | null
+    contactLabel: 'none',
+    lastContactTimer: 0,
     walls: {
       left: false,
       right: false,
       top: false,
       bottom: false,
     },
+    contacts: [],
     getBounds() {
       return {
         left: player.x - player.radius,
@@ -411,43 +492,249 @@ function clampPlayerToBounds(entity) {
   entity.y = Math.max(bounds.top + radius, Math.min(bounds.bottom - radius, entity.y));
 }
 
-function resolveBoundaryCollisions(entity, dt = 1 / 60) {
-  const { collision, radius } = entity;
+function recordContact(entity, type, label) {
+  entity.collision.isColliding = true;
+  entity.collision.contacts.push({ type, label });
+  entity.collision.contactType = type;
+  entity.collision.contactLabel = label;
+  entity.collision.lastContactTimer = 0.35;
+}
+
+function resetCollisionFrame(entity) {
+  const { collision } = entity;
   collision.walls.left = false;
   collision.walls.right = false;
   collision.walls.top = false;
   collision.walls.bottom = false;
   collision.isColliding = false;
+  collision.contacts.length = 0;
+}
 
+function resolveBoundaryCollisions(entity, dt = 1 / 60) {
+  const { collision, radius } = entity;
   if (!collision.enabled) return;
 
   if (entity.x - radius < bounds.left) {
     entity.x = bounds.left + radius;
+    const hitHard = entity.vx < -45;
     entity.vx = Math.abs(entity.vx) * collision.restitution;
     collision.walls.left = true;
+    if (hitHard) wallFlashes.left = 1;
+    recordContact(entity, 'wall', 'left wall');
   } else if (entity.x + radius > bounds.right) {
     entity.x = bounds.right - radius;
+    const hitHard = entity.vx > 45;
     entity.vx = -Math.abs(entity.vx) * collision.restitution;
     collision.walls.right = true;
+    if (hitHard) wallFlashes.right = 1;
+    recordContact(entity, 'wall', 'right wall');
   }
 
   if (entity.y - radius < bounds.top) {
     entity.y = bounds.top + radius;
+    const hitHard = entity.vy < -45;
     entity.vy = Math.abs(entity.vy) * collision.restitution;
     collision.walls.top = true;
+    if (hitHard) wallFlashes.top = 1;
+    recordContact(entity, 'wall', 'ceiling');
   } else if (entity.y + radius > bounds.bottom) {
     entity.y = bounds.bottom - radius;
+    const hitHard = entity.vy > 80;
     const bounceVy = Math.abs(entity.vy) * collision.restitution;
     entity.vy = bounceVy < FLOOR_BOUNCE_THRESHOLD ? 0 : -bounceVy;
     entity.vx *= Math.pow(collision.friction, dt * 60);
     collision.walls.bottom = true;
+    if (hitHard) wallFlashes.bottom = 1;
+    recordContact(entity, 'wall', 'floor');
+  }
+}
+
+/**
+ * Resolves circle-vs-AABB collision between a movable entity and a solid platform.
+ */
+function resolveCircleRectCollision(entity, rect, dt = 1 / 60) {
+  if (!entity.collision.enabled) return false;
+
+  const closestX = Math.max(rect.x, Math.min(entity.x, rect.x + rect.width));
+  const closestY = Math.max(rect.y, Math.min(entity.y, rect.y + rect.height));
+
+  let dx = entity.x - closestX;
+  let dy = entity.y - closestY;
+  let distSq = dx * dx + dy * dy;
+  const r = entity.radius;
+
+  if (distSq >= r * r) return false;
+
+  let nx = 0;
+  let ny = 0;
+  let overlap = 0;
+
+  if (distSq === 0) {
+    // Center is inside the rectangle: push out along the shallowest edge axis
+    const penLeft = entity.x - rect.x;
+    const penRight = rect.x + rect.width - entity.x;
+    const penTop = entity.y - rect.y;
+    const penBottom = rect.y + rect.height - entity.y;
+    const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+
+    if (minPen === penTop) {
+      ny = -1;
+      overlap = penTop + r;
+    } else if (minPen === penBottom) {
+      ny = 1;
+      overlap = penBottom + r;
+    } else if (minPen === penLeft) {
+      nx = -1;
+      overlap = penLeft + r;
+    } else {
+      nx = 1;
+      overlap = penRight + r;
+    }
+  } else {
+    const dist = Math.sqrt(distSq);
+    nx = dx / dist;
+    ny = dy / dist;
+    overlap = r - dist;
   }
 
-  collision.isColliding =
-    collision.walls.left ||
-    collision.walls.right ||
-    collision.walls.top ||
-    collision.walls.bottom;
+  entity.x += nx * overlap;
+  entity.y += ny * overlap;
+
+  const vn = entity.vx * nx + entity.vy * ny;
+  if (vn < 0) {
+    const restitution = Math.min(entity.collision.restitution, rect.restitution);
+    const bounceSpeed = Math.abs(vn) * restitution;
+
+    if (ny < -0.7 && bounceSpeed < FLOOR_BOUNCE_THRESHOLD) {
+      // Settle smoothly on top of platforms instead of micro-bouncing
+      entity.vx -= vn * nx;
+      entity.vy -= vn * ny;
+    } else {
+      entity.vx -= (1 + restitution) * vn * nx;
+      entity.vy -= (1 + restitution) * vn * ny;
+    }
+
+    // Apply surface friction along the tangent direction
+    const tx = -ny;
+    const ty = nx;
+    const vt = entity.vx * tx + entity.vy * ty;
+    const dampedVt = vt * Math.pow(rect.friction, dt * 60);
+    const deltaVt = dampedVt - vt;
+    entity.vx += deltaVt * tx;
+    entity.vy += deltaVt * ty;
+
+    if (Math.abs(vn) > 65) {
+      rect.hitFlash = 1;
+    }
+  }
+
+  recordContact(entity, 'platform', rect.id);
+  return true;
+}
+
+/**
+ * Resolves circle-vs-circle collision between a movable entity and a circular bumper.
+ */
+function resolveCircleBumperCollision(entity, bumper) {
+  if (!entity.collision.enabled) return false;
+
+  const dx = entity.x - bumper.x;
+  const dy = entity.y - bumper.y;
+  const dist = Math.hypot(dx, dy);
+  const minDist = entity.radius + bumper.radius;
+
+  if (dist >= minDist) return false;
+
+  const nx = dist > 0.0001 ? dx / dist : 0;
+  const ny = dist > 0.0001 ? dy / dist : -1;
+  const overlap = minDist - dist;
+
+  entity.x += nx * overlap;
+  entity.y += ny * overlap;
+
+  const vn = entity.vx * nx + entity.vy * ny;
+  if (vn < 0) {
+    const restitution = bumper.restitution;
+    const bounceBoost = Math.abs(vn) > 45 ? bumper.bounceBoost : 0;
+    entity.vx -= (1 + restitution) * vn * nx;
+    entity.vy -= (1 + restitution) * vn * ny;
+    entity.vx += nx * bounceBoost;
+    entity.vy += ny * bounceBoost;
+
+    // Keep bumper launches within safe speed limit
+    const speed = Math.hypot(entity.vx, entity.vy);
+    if (speed > MAX_RELEASE_SPEED) {
+      const scale = MAX_RELEASE_SPEED / speed;
+      entity.vx *= scale;
+      entity.vy *= scale;
+    }
+
+    if (Math.abs(vn) > 35) {
+      bumper.hitFlash = 1;
+    }
+  }
+
+  recordContact(entity, 'bumper', bumper.id);
+  return true;
+}
+
+/**
+ * Resolves all collisions between the movable entity and walls, platforms, and bumpers.
+ */
+function resolveStageCollisions(entity, dt = 1 / 60) {
+  resetCollisionFrame(entity);
+
+  for (let i = 0; i < platforms.length; i++) {
+    resolveCircleRectCollision(entity, platforms[i], dt);
+  }
+  for (let i = 0; i < bumpers.length; i++) {
+    resolveCircleBumperCollision(entity, bumpers[i]);
+  }
+  resolveBoundaryCollisions(entity, dt);
+}
+
+/**
+ * Pushes a point (such as a slack rope node) outside walls, platforms, and bumpers.
+ */
+function pushPointOutsideStage(point, margin = 3) {
+  point.x = Math.max(bounds.left + margin, Math.min(bounds.right - margin, point.x));
+  point.y = Math.max(bounds.top + margin, Math.min(bounds.bottom - margin, point.y));
+
+  for (let i = 0; i < platforms.length; i++) {
+    const rect = platforms[i];
+    const left = rect.x - margin;
+    const right = rect.x + rect.width + margin;
+    const top = rect.y - margin;
+    const bottom = rect.y + rect.height + margin;
+
+    if (point.x > left && point.x < right && point.y > top && point.y < bottom) {
+      const dTop = point.y - top;
+      const dBottom = bottom - point.y;
+      const dLeft = point.x - left;
+      const dRight = right - point.x;
+      const minD = Math.min(dTop, dBottom, dLeft, dRight);
+
+      if (minD === dTop) point.y = top;
+      else if (minD === dBottom) point.y = bottom;
+      else if (minD === dLeft) point.x = left;
+      else point.x = right;
+    }
+  }
+
+  for (let i = 0; i < bumpers.length; i++) {
+    const bumper = bumpers[i];
+    const dx = point.x - bumper.x;
+    const dy = point.y - bumper.y;
+    const dist = Math.hypot(dx, dy);
+    const minDist = bumper.radius + margin;
+
+    if (dist < minDist) {
+      const nx = dist > 0.0001 ? dx / dist : 0;
+      const ny = dist > 0.0001 ? dy / dist : -1;
+      point.x = bumper.x + nx * minDist;
+      point.y = bumper.y + ny * minDist;
+    }
+  }
 }
 
 /**
@@ -619,20 +906,39 @@ function updateRopeVisualNodes(dt) {
       }
     }
 
-    // Keep slack rope inside playable boundaries
+    // Keep slack rope outside walls, platforms, and bumpers
     for (let i = 1; i < count - 1; i++) {
-      const n = nodes[i];
-      n.x = Math.max(bounds.left + 3, Math.min(bounds.right - 3, n.x));
-      n.y = Math.max(bounds.top + 3, Math.min(bounds.bottom - 3, n.y));
+      pushPointOutsideStage(nodes[i], 3);
     }
   }
 }
 
 function update(dt) {
-  // Decay selection pulse animations on anchors
+  // Decay selection pulse animations on anchors and hit flashes on stage elements
   for (let i = 0; i < anchors.length; i++) {
     if (anchors[i].pulse > 0) {
       anchors[i].pulse = Math.max(0, anchors[i].pulse - dt * 2.8);
+    }
+  }
+  for (let i = 0; i < platforms.length; i++) {
+    if (platforms[i].hitFlash > 0) {
+      platforms[i].hitFlash = Math.max(0, platforms[i].hitFlash - dt * 4);
+    }
+  }
+  for (let i = 0; i < bumpers.length; i++) {
+    if (bumpers[i].hitFlash > 0) {
+      bumpers[i].hitFlash = Math.max(0, bumpers[i].hitFlash - dt * 3.5);
+    }
+  }
+  wallFlashes.left = Math.max(0, wallFlashes.left - dt * 4);
+  wallFlashes.right = Math.max(0, wallFlashes.right - dt * 4);
+  wallFlashes.top = Math.max(0, wallFlashes.top - dt * 4);
+  wallFlashes.bottom = Math.max(0, wallFlashes.bottom - dt * 4);
+  if (player.collision.lastContactTimer > 0) {
+    player.collision.lastContactTimer = Math.max(0, player.collision.lastContactTimer - dt);
+    if (player.collision.lastContactTimer === 0 && !player.collision.isColliding) {
+      player.collision.contactType = null;
+      player.collision.contactLabel = 'none';
     }
   }
 
@@ -664,7 +970,7 @@ function update(dt) {
 
     const constraint = resolveRopeConstraint(rope, dt);
     clampPlayerToBounds(player);
-    resolveBoundaryCollisions(player, dt);
+    resolveStageCollisions(player, dt);
 
     if (dt > 0) {
       const instVx = (player.x - prevX) / dt;
@@ -750,9 +1056,9 @@ function update(dt) {
     player.x += player.vx * subDt;
     player.y += player.vy * subDt;
 
-    // 4. Exact positional/velocity constraint projection (prevents drift or stretch)
+    // 4. Exact positional/velocity constraint projection and stage collision resolution
     const constraint = resolveRopeConstraint(rope, subDt);
-    resolveBoundaryCollisions(player, subDt);
+    resolveStageCollisions(player, subDt);
 
     if (tensionInfo.active || constraint.snapped) {
       anySubstepTaut = true;
@@ -864,6 +1170,122 @@ function drawBoundaries() {
   ctx.lineTo(bounds.right, bounds.bottom);
   ctx.lineTo(bounds.right, bounds.bottom - tick);
   ctx.stroke();
+
+  // Highlight wall edges briefly on hard impact
+  const drawWallFlash = (alpha, x1, y1, x2, y2) => {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.strokeStyle = COLORS.wallHit;
+    ctx.globalAlpha = alpha;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawWallFlash(wallFlashes.left, bounds.left, bounds.top, bounds.left, bounds.bottom);
+  drawWallFlash(wallFlashes.right, bounds.right, bounds.top, bounds.right, bounds.bottom);
+  drawWallFlash(wallFlashes.top, bounds.left, bounds.top, bounds.right, bounds.top);
+  drawWallFlash(wallFlashes.bottom, bounds.left, bounds.bottom, bounds.right, bounds.bottom);
+}
+
+function drawPlatforms() {
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    const r = 6;
+
+    ctx.save();
+    // Subtle drop shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+    ctx.beginPath();
+    ctx.roundRect(p.x, p.y + 4, p.width, p.height, r);
+    ctx.fill();
+
+    // Platform body gradient
+    const grad = ctx.createLinearGradient(0, p.y, 0, p.y + p.height);
+    grad.addColorStop(0, COLORS.platformFillTop);
+    grad.addColorStop(1, COLORS.platformFillBottom);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(p.x, p.y, p.width, p.height, r);
+    ctx.fill();
+
+    // Hit flash glow
+    if (p.hitFlash > 0) {
+      ctx.shadowColor = COLORS.platformHitGlow;
+      ctx.shadowBlur = 14 * p.hitFlash;
+    }
+
+    ctx.strokeStyle = p.hitFlash > 0.1 ? COLORS.platformHitGlow : COLORS.platformBorder;
+    ctx.lineWidth = p.hitFlash > 0.1 ? 2.2 : 1.5;
+    ctx.stroke();
+
+    // Crisp top contact edge highlight
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = p.hitFlash > 0.1 ? '#fde68a' : COLORS.platformTopAccent;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(p.x + r, p.y + 1.5);
+    ctx.lineTo(p.x + p.width - r, p.y + 1.5);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+function drawBumpers() {
+  for (let i = 0; i < bumpers.length; i++) {
+    const b = bumpers[i];
+    const flash = b.hitFlash;
+
+    ctx.save();
+
+    // Expanding bounce ripple ring on hit
+    if (flash > 0) {
+      const expand = (1 - flash) * 18;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${flash * 0.7})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.radius + 3 + expand, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Drop shadow
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y + 3, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer bumper body
+    if (flash > 0) {
+      ctx.shadowColor = COLORS.bumperHit;
+      ctx.shadowBlur = 18 * flash;
+    }
+    ctx.fillStyle = COLORS.bumperFill;
+    ctx.strokeStyle = flash > 0.1 ? COLORS.bumperHit : COLORS.bumperRing;
+    ctx.lineWidth = flash > 0.1 ? 3.5 : 2.5;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner glowing ring & core
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = flash > 0.1 ? 'rgba(253, 230, 138, 0.7)' : 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * 0.56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = flash > 0.1 ? COLORS.bumperHit : COLORS.bumperCore;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
 }
 
 function getRopeColor(isTaut, tension) {
@@ -961,8 +1383,8 @@ function drawVelocityVector(entity) {
 function drawPhysicsTelemetry() {
   const x = bounds.left + 14;
   const y = bounds.top + 14;
-  const w = 178;
-  const h = 92;
+  const w = 186;
+  const h = 109;
 
   ctx.save();
   ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
@@ -988,10 +1410,12 @@ function drawPhysicsTelemetry() {
   ctx.fillText(rope.isTaut ? 'TAUT' : 'SLACK', x + w - 10, y + 8);
 
   ctx.font = '500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const contactColor = player.collision.contactType ? '#fbbf24' : '#64748b';
   const rows = [
     ['Speed', `${player.speed.toFixed(2)} m/s`, '#e2e8f0'],
     ['Tension', `${rope.displayTension.toFixed(1)} N`, tensionColor],
     ['Angle', `${angleDeg.toFixed(1)}°`, '#cbd5e1'],
+    ['Contact', player.collision.contactType || 'none', contactColor],
   ];
 
   rows.forEach(([label, value, color], idx) => {
@@ -1170,6 +1594,8 @@ function drawPlayer(entity) {
 function render() {
   drawBackground();
   drawBoundaries();
+  drawPlatforms();
+  drawBumpers();
   drawRope();
   drawAnchors();
   drawVelocityVector(player);
