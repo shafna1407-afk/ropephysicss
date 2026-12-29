@@ -11,19 +11,41 @@
     <canvas id="canvas" aria-label="2D rope physics game area"></canvas>
 
     <div class="controls-bar" role="region" aria-label="Rope controls">
-      <label class="control-group" for="rope-length-slider">
-        <span class="control-label">Rope Length</span>
-        <input
-          id="rope-length-slider"
-          type="range"
-          min="60"
-          max="460"
-          step="1"
-          value="230"
-        />
+      <div class="control-group anchor-group" aria-label="Anchor selection">
+        <span class="control-label">Anchor</span>
+        <div id="anchor-buttons" class="anchor-buttons" role="group" aria-label="Selectable anchors"></div>
+      </div>
+
+      <div class="control-group length-group">
+        <label class="control-label" for="rope-length-slider">Rope</label>
+        <div class="reel-controls">
+          <button
+            id="rope-shorten-btn"
+            class="reel-btn"
+            type="button"
+            aria-label="Decrease rope length"
+            title="Decrease rope length (W / Up Arrow)"
+          >&minus;</button>
+          <input
+            id="rope-length-slider"
+            type="range"
+            min="60"
+            max="460"
+            step="1"
+            value="230"
+          />
+          <button
+            id="rope-lengthen-btn"
+            class="reel-btn"
+            type="button"
+            aria-label="Increase rope length"
+            title="Increase rope length (S / Down Arrow)"
+          >+</button>
+        </div>
         <span id="rope-length-value" class="control-value">230 px</span>
-      </label>
-      <span class="control-hint">Drag orb &middot; &uarr;/&darr; or scroll to adjust</span>
+      </div>
+
+      <span class="control-hint">Click/drag anchors (1&ndash;5) &middot; &larr;/&rarr; move &middot; &uarr;/&darr; length</span>
     </div>
   </main>
   <script src="script.js"></script>
