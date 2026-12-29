@@ -24,9 +24,14 @@ const ANCHOR_MOVE_SPEED = 320; // logical pixels / s when using A/D or ArrowLeft
 const ANCHOR_DRAG_THRESHOLD = 4; // px before a click becomes a drag move
 const ANCHOR_MOUNT_SNAP_Y = 110; // draw a ceiling bracket stem when anchor is near the top wall
 
-const GRAVITY = 980; // logical pixels / s^2
-const AIR_DAMPING = 0.998; // per 60Hz tick
-const PHYSICS_SUBSTEPS = 8;
+const PIXELS_PER_METER = 100; // 1 meter = 100 logical pixels
+const GRAVITY_MS2 = 9.81; // Earth gravity (m / s^2)
+const GRAVITY = GRAVITY_MS2 * PIXELS_PER_METER; // 981 logical pixels / s^2
+const PLAYER_MASS = 1.5; // kg
+const AIR_DRAG_LINEAR = 0.06; // linear viscous drag coefficient (1 / s)
+const AIR_DRAG_QUAD = 0.00015; // quadratic aerodynamic drag coefficient (1 / px)
+const FLOOR_BOUNCE_THRESHOLD = 32; // px / s below which vertical floor bounce settles to rest
+const PHYSICS_SUBSTEPS = 12;
 const ROPE_LENGTH_MIN = 60;
 const ROPE_LENGTH_MAX = 460;
 const ROPE_LENGTH_DEFAULT = 230;
@@ -36,6 +41,7 @@ const ROPE_MAX_REEL_SPEED = 360; // max logical pixels / s so the object stays s
 const ROPE_SEGMENTS = 18;
 const ROPE_SOLVER_ITERATIONS = 10;
 const MAX_RELEASE_SPEED = 1400;
+const MAX_TENSION_VISUAL_G = 3.5; // tension color/bar reaches 100% around 3.5× object weight
 
 const COLORS = {
   outerBg: '#0b1120',
@@ -103,9 +109,13 @@ const player = {
   width: PLAYER_RADIUS * 2,
   height: PLAYER_RADIUS * 2,
 
-  // Velocity (world pixels per second)
+  // Velocity (world pixels per second) & physical state
   vx: 0,
   vy: 0,
+  ax: 0,
+  ay: 0,
+  speed: 0, // magnitude in m / s
+  mass: PLAYER_MASS, // kg
 
   // Collision properties
   collision: {
@@ -139,10 +149,16 @@ const rope = {
   length: ROPE_LENGTH_DEFAULT,
   targetLength: ROPE_LENGTH_DEFAULT,
   reelVelocity: 0, // current rate of length change (px / s)
+  prevReelVelocity: 0,
+  reelAccel: 0, // rate of change of reelVelocity (px / s^2)
   minLength: ROPE_LENGTH_MIN,
   maxLength: ROPE_LENGTH_MAX,
   isTaut: true,
-  tension: 0, // normalized 0..1 for subtle visual feedback
+  tensionForce: 0, // instantaneous tension force magnitude (Newtons)
+  displayTension: 0, // smoothed tension readout (Newtons)
+  tension: 0, // normalized 0..1 for visual feedback
+  angle: 0, // radians from vertical down (positive = right)
+  angularVelocity: 0, // radians / s
   nodes: [], // Verlet visual chain so the rope drapes naturally when slack
 };
 
@@ -298,29 +314,34 @@ function setRopeLength(newLength, immediate = false) {
 function advanceRopeLength(dt) {
   if (dt <= 0) {
     rope.reelVelocity = 0;
+    rope.reelAccel = 0;
     return;
   }
 
+  const prevVel = rope.reelVelocity;
   const diff = rope.targetLength - rope.length;
+
   if (Math.abs(diff) < 0.05) {
     rope.reelVelocity = diff / dt;
     rope.length = rope.targetLength;
-    return;
-  }
-
-  const maxSpeed = rope.length > rope.maxLength ? ROPE_MAX_REEL_SPEED * 1.35 : ROPE_MAX_REEL_SPEED;
-  const easedStep = diff * (1 - Math.exp(-ROPE_REEL_SMOOTHNESS * dt));
-  const maxStep = maxSpeed * dt;
-  const step = Math.max(-maxStep, Math.min(maxStep, easedStep));
-
-  const nextLength = rope.length + step;
-  // Allow smoothly reeling down from a temporarily over-extended anchor switch
-  if (nextLength > rope.maxLength && step < 0) {
-    rope.length = Math.max(rope.minLength, nextLength);
   } else {
-    rope.length = clampRopeLength(nextLength);
+    const maxSpeed = rope.length > rope.maxLength ? ROPE_MAX_REEL_SPEED * 1.35 : ROPE_MAX_REEL_SPEED;
+    const easedStep = diff * (1 - Math.exp(-ROPE_REEL_SMOOTHNESS * dt));
+    const maxStep = maxSpeed * dt;
+    const step = Math.max(-maxStep, Math.min(maxStep, easedStep));
+
+    const nextLength = rope.length + step;
+    // Allow smoothly reeling down from a temporarily over-extended anchor switch
+    if (nextLength > rope.maxLength && step < 0) {
+      rope.length = Math.max(rope.minLength, nextLength);
+    } else {
+      rope.length = clampRopeLength(nextLength);
+    }
+    rope.reelVelocity = step / dt;
   }
-  rope.reelVelocity = step / dt;
+
+  rope.reelAccel = Math.max(-4000, Math.min(4000, (rope.reelVelocity - prevVel) / dt));
+  rope.prevReelVelocity = prevVel;
 }
 
 function resizeCanvas() {
@@ -390,7 +411,7 @@ function clampPlayerToBounds(entity) {
   entity.y = Math.max(bounds.top + radius, Math.min(bounds.bottom - radius, entity.y));
 }
 
-function resolveBoundaryCollisions(entity) {
+function resolveBoundaryCollisions(entity, dt = 1 / 60) {
   const { collision, radius } = entity;
   collision.walls.left = false;
   collision.walls.right = false;
@@ -416,8 +437,9 @@ function resolveBoundaryCollisions(entity) {
     collision.walls.top = true;
   } else if (entity.y + radius > bounds.bottom) {
     entity.y = bounds.bottom - radius;
-    entity.vy = -Math.abs(entity.vy) * collision.restitution;
-    entity.vx *= collision.friction;
+    const bounceVy = Math.abs(entity.vy) * collision.restitution;
+    entity.vy = bounceVy < FLOOR_BOUNCE_THRESHOLD ? 0 : -bounceVy;
+    entity.vx *= Math.pow(collision.friction, dt * 60);
     collision.walls.bottom = true;
   }
 
@@ -429,22 +451,81 @@ function resolveBoundaryCollisions(entity) {
 }
 
 /**
+ * Computes external forces (gravity + air resistance) acting on the movable object.
+ */
+function computeExternalForces(entity) {
+  const speedPx = Math.hypot(entity.vx, entity.vy);
+  const dragFactor = AIR_DRAG_LINEAR + AIR_DRAG_QUAD * speedPx;
+
+  return {
+    fx: -entity.mass * dragFactor * entity.vx,
+    fy: entity.mass * GRAVITY - entity.mass * dragFactor * entity.vy,
+  };
+}
+
+/**
+ * Calculates analytical rope tension force (in kg·px/s² and Newtons) when taut.
+ * T = m * (a_ext · n + v_t^2 / L - a_reel), clamped to >= 0 because a rope can only pull.
+ */
+function computeRopeTension(ropeState, extFx, extFy) {
+  const entity = ropeState.target;
+  const dx = entity.x - ropeState.anchor.x;
+  const dy = entity.y - ropeState.anchor.y;
+  const dist = Math.hypot(dx, dy);
+
+  if (dist > 0.0001) {
+    ropeState.angle = Math.atan2(dx, dy);
+    ropeState.angularVelocity = (dx * entity.vy - dy * entity.vx) / (dist * dist);
+  } else {
+    ropeState.angle = 0;
+    ropeState.angularVelocity = 0;
+  }
+
+  const tautEpsilon = 1.5;
+  if (dist < ropeState.length - tautEpsilon || dist === 0) {
+    return { active: false, tensionPx: 0, nx: 0, ny: 0 };
+  }
+
+  const nx = dx / dist;
+  const ny = dy / dist;
+
+  // Radial velocity and tangential speed
+  const vRadial = entity.vx * nx + entity.vy * ny;
+  const vtx = entity.vx - vRadial * nx;
+  const vty = entity.vy - vRadial * ny;
+  const vtSq = vtx * vtx + vty * vty;
+
+  // If moving inward faster than the reel pays in, the rope goes slack
+  if (vRadial < ropeState.reelVelocity - 2 && dist < ropeState.length - 0.1) {
+    return { active: false, tensionPx: 0, nx, ny };
+  }
+
+  const aExtDotN = (extFx * nx + extFy * ny) / entity.mass;
+  const centripetal = vtSq / Math.max(1, ropeState.length);
+  const tensionAccel = aExtDotN + centripetal - ropeState.reelAccel;
+
+  if (tensionAccel <= 0 && dist <= ropeState.length + 0.01) {
+    return { active: false, tensionPx: 0, nx, ny };
+  }
+
+  const tensionPx = Math.max(0, entity.mass * tensionAccel);
+  return { active: true, tensionPx, nx, ny };
+}
+
+/**
  * Enforces an inextensible rope distance constraint: pulls freely when slack,
  * clamps distance and removes outward radial velocity relative to reel rate when taut.
+ * Returns any extra snap/impulse tension force (in kg·px/s²) needed to stop outward motion.
  */
-function resolveRopeConstraint(ropeState) {
+function resolveRopeConstraint(ropeState, dt) {
   const entity = ropeState.target;
   const dx = entity.x - ropeState.anchor.x;
   const dy = entity.y - ropeState.anchor.y;
   const dist = Math.hypot(dx, dy);
 
   if (dist <= ropeState.length || dist === 0) {
-    ropeState.isTaut = false;
-    ropeState.tension = 0;
-    return;
+    return { snapped: false, impulseTensionPx: 0 };
   }
-
-  ropeState.isTaut = true;
 
   const nx = dx / dist;
   const ny = dy / dist;
@@ -454,19 +535,23 @@ function resolveRopeConstraint(ropeState) {
   entity.y = ropeState.anchor.y + ny * ropeState.length;
 
   // Remove outward radial velocity relative to current reel rate so the entity stays smoothly connected
+  let impulseTensionPx = 0;
   const radialSpeed = entity.vx * nx + entity.vy * ny;
   const allowedRadialSpeed = ropeState.reelVelocity;
   if (radialSpeed > allowedRadialSpeed) {
     const excess = radialSpeed - allowedRadialSpeed;
     entity.vx -= excess * nx;
     entity.vy -= excess * ny;
+    if (dt > 0) {
+      // Clamp visual impulse spikes so readouts stay informative
+      impulseTensionPx = Math.min(
+        entity.mass * GRAVITY * 5,
+        (entity.mass * excess) / dt
+      );
+    }
   }
 
-  // Approximate radial tension (gravity component + centripetal load) for visual feedback
-  const gravityRadial = Math.max(0, GRAVITY * ny);
-  const tangentialSpeedSq = entity.vx * entity.vx + entity.vy * entity.vy;
-  const centripetal = tangentialSpeedSq / Math.max(1, ropeState.length);
-  ropeState.tension = Math.min(1, (gravityRadial + centripetal) / (GRAVITY * 2.2));
+  return { snapped: true, impulseTensionPx };
 }
 
 function updateRopeVisualNodes(dt) {
@@ -574,10 +659,12 @@ function update(dt) {
     player.y = drag.targetY;
     player.vx = 0;
     player.vy = 0;
+    player.ax = 0;
+    player.ay = 0;
 
-    resolveRopeConstraint(rope);
+    const constraint = resolveRopeConstraint(rope, dt);
     clampPlayerToBounds(player);
-    resolveBoundaryCollisions(player);
+    resolveBoundaryCollisions(player, dt);
 
     if (dt > 0) {
       const instVx = (player.x - prevX) / dt;
@@ -586,13 +673,27 @@ function update(dt) {
       drag.vy = drag.vy * 0.5 + instVy * 0.5;
     }
 
+    const dx = player.x - rope.anchor.x;
+    const dy = player.y - rope.anchor.y;
+    const dist = Math.hypot(dx, dy);
+    rope.angle = dist > 0.0001 ? Math.atan2(dx, dy) : 0;
+    rope.angularVelocity = 0;
+    rope.isTaut = constraint.snapped || dist >= rope.length - 1.5;
+
+    const staticTensionN = rope.isTaut && dist > 0.0001
+      ? Math.max(0, player.mass * GRAVITY_MS2 * (dy / dist))
+      : 0;
+    rope.tensionForce = staticTensionN;
+    rope.displayTension += (rope.tensionForce - rope.displayTension) * Math.min(1, dt * 12);
+    rope.tension = Math.min(1, rope.displayTension / (player.mass * GRAVITY_MS2 * MAX_TENSION_VISUAL_G));
+    player.speed = Math.hypot(drag.vx, drag.vy) / PIXELS_PER_METER;
+
     updateRopeControlsUI();
     updateRopeVisualNodes(dt);
     return;
   }
 
   const subDt = dt / PHYSICS_SUBSTEPS;
-  const dampingFactor = Math.pow(AIR_DAMPING, subDt * 60);
   const activeAnchor = rope.anchor;
 
   const dragStartAnchorX = activeAnchor.x;
@@ -601,6 +702,8 @@ function update(dt) {
     drag.mode === 'anchor' && drag.moved && drag.anchorIndex === activeAnchorIndex;
 
   const moveAnchorDir = (input.keyRight ? 1 : 0) - (input.keyLeft ? 1 : 0);
+  let maxSubstepTensionN = 0;
+  let anySubstepTaut = false;
 
   for (let i = 0; i < PHYSICS_SUBSTEPS; i++) {
     // Smoothly interpolate anchor motion across substeps so moving the anchor swings the object cleanly
@@ -621,15 +724,61 @@ function update(dt) {
 
     advanceRopeLength(subDt);
 
-    player.vy += GRAVITY * subDt;
-    player.vx *= dampingFactor;
-    player.vy *= dampingFactor;
+    // 1. Sum external forces (gravity + air resistance)
+    const ext = computeExternalForces(player);
+
+    // 2. Compute analytical rope tension force when taut
+    const tensionInfo = computeRopeTension(rope, ext.fx, ext.fy);
+    let totalFx = ext.fx;
+    let totalFy = ext.fy;
+    let substepTensionPx = 0;
+
+    if (tensionInfo.active && tensionInfo.tensionPx > 0) {
+      // Rope pulls strictly inward toward the anchor
+      totalFx -= tensionInfo.tensionPx * tensionInfo.nx;
+      totalFy -= tensionInfo.tensionPx * tensionInfo.ny;
+      substepTensionPx = tensionInfo.tensionPx;
+    }
+
+    // 3. Apply Newton's second law (a = F / m) and semi-implicit Euler integration
+    player.ax = totalFx / player.mass;
+    player.ay = totalFy / player.mass;
+
+    player.vx += player.ax * subDt;
+    player.vy += player.ay * subDt;
 
     player.x += player.vx * subDt;
     player.y += player.vy * subDt;
 
-    resolveRopeConstraint(rope);
-    resolveBoundaryCollisions(player);
+    // 4. Exact positional/velocity constraint projection (prevents drift or stretch)
+    const constraint = resolveRopeConstraint(rope, subDt);
+    resolveBoundaryCollisions(player, subDt);
+
+    if (tensionInfo.active || constraint.snapped) {
+      anySubstepTaut = true;
+      const totalTensionPx = Math.max(substepTensionPx, constraint.impulseTensionPx);
+      const tensionN = totalTensionPx / PIXELS_PER_METER;
+      if (tensionN > maxSubstepTensionN) maxSubstepTensionN = tensionN;
+    }
+  }
+
+  // Update final frame physics telemetry
+  player.speed = Math.hypot(player.vx, player.vy) / PIXELS_PER_METER;
+  rope.isTaut = anySubstepTaut;
+  rope.tensionForce = anySubstepTaut ? maxSubstepTensionN : 0;
+
+  // Smooth displayed tension slightly so snap spikes remain readable
+  const smoothRate = Math.min(1, dt * 14);
+  rope.displayTension += (rope.tensionForce - rope.displayTension) * smoothRate;
+  rope.tension = Math.min(1, rope.displayTension / (player.mass * GRAVITY_MS2 * MAX_TENSION_VISUAL_G));
+
+  // Refresh exact final angle & angular velocity for telemetry
+  const fdx = player.x - rope.anchor.x;
+  const fdy = player.y - rope.anchor.y;
+  const fdist = Math.hypot(fdx, fdy);
+  if (fdist > 0.0001) {
+    rope.angle = Math.atan2(fdx, fdy);
+    rope.angularVelocity = (fdx * player.vy - fdy * player.vx) / (fdist * fdist);
   }
 
   updateRopeControlsUI();
@@ -717,6 +866,13 @@ function drawBoundaries() {
   ctx.stroke();
 }
 
+function getRopeColor(isTaut, tension) {
+  if (!isTaut) return COLORS.ropeSlack;
+  if (tension < 0.35) return COLORS.ropeTaut;
+  if (tension < 0.72) return COLORS.ropeHighTension;
+  return '#fbbf24'; // amber highlight under high tension
+}
+
 function drawRope() {
   const nodes = rope.nodes;
   if (nodes.length < 2) return;
@@ -746,13 +902,9 @@ function drawRope() {
   ctx.stroke();
   ctx.restore();
 
-  // Main rope body (brightens subtly with tension)
-  ctx.strokeStyle = !rope.isTaut
-    ? COLORS.ropeSlack
-    : rope.tension > 0.65
-      ? COLORS.ropeHighTension
-      : COLORS.ropeTaut;
-  ctx.lineWidth = 3.5;
+  // Main rope body (color & slight thickness reflect calculated tension)
+  ctx.strokeStyle = getRopeColor(rope.isTaut, rope.tension);
+  ctx.lineWidth = rope.isTaut ? 3.2 + rope.tension * 1.4 : 3.2;
   tracePath();
   ctx.stroke();
 
@@ -763,6 +915,106 @@ function drawRope() {
   tracePath();
   ctx.stroke();
   ctx.setLineDash([]);
+
+  ctx.restore();
+}
+
+function drawVelocityVector(entity) {
+  if (drag.mode === 'player') return;
+
+  const speedPx = Math.hypot(entity.vx, entity.vy);
+  if (speedPx < 25) return;
+
+  const scale = 0.085;
+  const maxLen = 78;
+  const len = Math.min(maxLen, speedPx * scale);
+  const ux = entity.vx / speedPx;
+  const uy = entity.vy / speedPx;
+
+  const startX = entity.x + ux * (entity.radius + 5);
+  const startY = entity.y + uy * (entity.radius + 5);
+  const endX = startX + ux * len;
+  const endY = startY + uy * len;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
+  ctx.fillStyle = 'rgba(125, 211, 252, 0.65)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+
+  ctx.beginPath();
+  ctx.moveTo(startX, startY);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+
+  const headLen = 7;
+  const angle = Math.atan2(uy, ux);
+  ctx.beginPath();
+  ctx.moveTo(endX, endY);
+  ctx.lineTo(endX - headLen * Math.cos(angle - 0.5), endY - headLen * Math.sin(angle - 0.5));
+  ctx.lineTo(endX - headLen * Math.cos(angle + 0.5), endY - headLen * Math.sin(angle + 0.5));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPhysicsTelemetry() {
+  const x = bounds.left + 14;
+  const y = bounds.top + 14;
+  const w = 178;
+  const h = 92;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  const angleDeg = (rope.angle * 180) / Math.PI;
+  const tensionColor = getRopeColor(rope.isTaut, rope.tension);
+
+  ctx.font = '600 10px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('PHYSICS', x + 10, y + 8);
+
+  // Taut / Slack badge
+  ctx.textAlign = 'right';
+  ctx.fillStyle = rope.isTaut ? tensionColor : '#64748b';
+  ctx.fillText(rope.isTaut ? 'TAUT' : 'SLACK', x + w - 10, y + 8);
+
+  ctx.font = '500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+  const rows = [
+    ['Speed', `${player.speed.toFixed(2)} m/s`, '#e2e8f0'],
+    ['Tension', `${rope.displayTension.toFixed(1)} N`, tensionColor],
+    ['Angle', `${angleDeg.toFixed(1)}°`, '#cbd5e1'],
+  ];
+
+  rows.forEach(([label, value, color], idx) => {
+    const ry = y + 27 + idx * 17;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText(label, x + 10, ry);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = color;
+    ctx.fillText(value, x + w - 10, ry);
+  });
+
+  // Compact tension bar
+  const barX = x + 10;
+  const barY = y + h - 10;
+  const barW = w - 20;
+  const barH = 4;
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+  ctx.fillRect(barX, barY, barW, barH);
+  if (rope.tension > 0.005) {
+    ctx.fillStyle = tensionColor;
+    ctx.fillRect(barX, barY, barW * rope.tension, barH);
+  }
 
   ctx.restore();
 }
@@ -920,7 +1172,9 @@ function render() {
   drawBoundaries();
   drawRope();
   drawAnchors();
+  drawVelocityVector(player);
   drawPlayer(player);
+  drawPhysicsTelemetry();
 }
 
 function loop(timestamp) {
