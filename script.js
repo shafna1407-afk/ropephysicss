@@ -205,21 +205,22 @@ const LEVELS = [
   }),
   Object.freeze({
     number: 2,
-    name: 'Shifting Gauntlet',
-    timeLimit: 35,
+    name: 'Precision Gauntlet',
+    timeLimit: 38,
     urgentThreshold: 12,
     criticalThreshold: 6,
-    ringTimeBonus: 3, // seconds earned per bonus ring
+    ringTimeBonus: 3.5, // seconds earned per bonus ring
+    targetHoldDuration: 0.55, // steadier lock-in required on the smaller target
     showCanvasCountdown: true,
     startAnchorIndex: 0,
-    startRopeLength: 215,
+    startRopeLength: 230,
     startAngle: 0.22,
     anchors: [
-      { id: 1, x: 145, y: bounds.top + 56 },
-      { id: 2, x: 310, y: bounds.top + 68 },
-      { id: 3, x: 480, y: bounds.top + 56 },
-      { id: 4, x: 650, y: bounds.top + 72 },
-      { id: 5, x: 810, y: bounds.top + 56 },
+      { id: 1, x: 140, y: bounds.top + 56 },
+      { id: 2, x: 315, y: bounds.top + 66 },
+      { id: 3, x: 485, y: bounds.top + 56 },
+      { id: 4, x: 665, y: bounds.top + 72 },
+      { id: 5, x: 820, y: bounds.top + 56 },
     ],
     platforms: [
       {
@@ -227,60 +228,90 @@ const LEVELS = [
         label: 'START',
         x: 55,
         y: 405,
-        width: 160,
+        width: 155,
         height: 22,
         restitution: 0.62,
         friction: 0.92,
       },
       {
-        id: 'shifting-bridge',
+        id: 'west-upper-overhang',
         label: '',
-        x: 255,
-        y: 365,
-        width: 112,
-        height: 18,
-        restitution: 0.64,
+        x: 245,
+        y: 120,
+        width: 24,
+        height: 105,
+        restitution: 0.7,
         friction: 0.9,
-        motion: { axis: 'x', amp: 56, speed: 1.15, phase: 0 },
       },
       {
-        id: 'shifting-gate',
+        id: 'west-lower-wall',
         label: '',
-        x: 382,
-        y: 255,
-        width: 62,
-        height: 18,
-        restitution: 0.66,
-        friction: 0.9,
-        motion: { axis: 'y', amp: 58, speed: 1.35, phase: 1.2 },
-      },
-      {
-        id: 'lower-pillar',
-        label: '',
-        x: 466,
-        y: 330,
-        width: 28,
-        height: 250,
+        x: 245,
+        y: 315,
+        width: 24,
+        height: 265,
         restitution: 0.68,
         friction: 0.9,
       },
       {
-        id: 'upper-baffle',
+        id: 'shifting-bridge',
         label: '',
-        x: 555,
-        y: 125,
-        width: 24,
-        height: 100,
+        x: 315,
+        y: 450,
+        width: 92,
+        height: 16,
+        restitution: 0.64,
+        friction: 0.9,
+        motion: { axis: 'x', amp: 36, speed: 1.2, phase: 0 },
+      },
+      {
+        id: 'shifting-gate',
+        label: '',
+        x: 366,
+        y: 235,
+        width: 20,
+        height: 62,
+        restitution: 0.68,
+        friction: 0.9,
+        motion: { axis: 'y', amp: 66, speed: 1.45, phase: 0.8 },
+      },
+      {
+        id: 'center-drop-baffle',
+        label: '',
+        x: 472,
+        y: 118,
+        width: 26,
+        height: 192,
         restitution: 0.7,
+        friction: 0.9,
+      },
+      {
+        id: 'center-floor-island',
+        label: '',
+        x: 455,
+        y: 418,
+        width: 60,
+        height: 162,
+        restitution: 0.65,
+        friction: 0.91,
+      },
+      {
+        id: 'east-divider',
+        label: '',
+        x: 615,
+        y: 295,
+        width: 24,
+        height: 285,
+        restitution: 0.68,
         friction: 0.9,
       },
       {
         id: 'target-pad',
         label: 'GOAL',
-        x: 730,
-        y: 315,
-        width: 160,
-        height: 22,
+        x: 765,
+        y: 325,
+        width: 120,
+        height: 20,
         restitution: 0.6,
         friction: 0.92,
       },
@@ -288,47 +319,54 @@ const LEVELS = [
     bumpers: [
       {
         id: 'moving-bumper',
-        x: 645,
-        y: 392,
-        radius: 18,
+        x: 562,
+        y: 365,
+        radius: 16,
         restitution: 0.9,
         bounceBoost: 95,
-        motion: { axis: 'x', amp: 66, speed: 1.25, phase: 2.1 },
+        motion: { axis: 'x', amp: 28, speed: 1.35, phase: 2.0 },
       },
     ],
     movingHazards: [
       {
         id: 'vertical-sweeper',
-        x: 682,
-        y: 270,
-        radius: 15,
-        motion: { axis: 'y', amp: 84, speed: 1.45, phase: 0.4 },
+        x: 706,
+        y: 265,
+        radius: 16,
+        motion: { axis: 'y', amp: 88, speed: 1.65, phase: 0.4 },
       },
     ],
     hazards: [
       {
         id: 'gap-hazard-west',
-        x: 225,
+        x: 269,
         y: bounds.bottom - 16,
-        width: 241,
+        width: 186,
+        height: 16,
+      },
+      {
+        id: 'gap-hazard-center',
+        x: 515,
+        y: bounds.bottom - 16,
+        width: 100,
         height: 16,
       },
       {
         id: 'gap-hazard-east',
-        x: 494,
+        x: 639,
         y: bounds.bottom - 16,
-        width: 426,
+        width: bounds.right - 639,
         height: 16,
       },
     ],
     rings: [
-      { id: 1, x: 315, y: 250, radius: 20 },
-      { id: 2, x: 567, y: 278, radius: 20 },
-      { id: 3, x: 730, y: 195, radius: 20 },
+      { id: 1, x: 257, y: 270, radius: 19 },
+      { id: 2, x: 485, y: 364, radius: 19 },
+      { id: 3, x: 627, y: 200, radius: 19 },
     ],
-    target: { x: 810, y: 215, radius: 32 },
+    target: { x: 825, y: 222, radius: 26 },
     hints: {
-      anchor: { text: 'Thread between the moving gate, baffle & sweeper!', x: 480, y: bounds.top + 100 },
+      anchor: { text: 'Shorten ↑ for Gate 1 · Lengthen ↓ under baffle · Climb ↑ past sweeper', x: 480, y: bounds.top + 83 },
       length: null,
     },
   }),
@@ -1121,15 +1159,16 @@ function updateObjectives(dt, substepHit = null) {
   targetZone.inside = check.inside || Boolean(substepHit && substepHit.inside);
   targetZone.centered = check.centered || Boolean(substepHit && substepHit.centered);
 
+  const holdRequired = getCurrentLevel().targetHoldDuration || TARGET_HOLD_DURATION;
   if (targetZone.inside) {
     const fillRate = targetZone.centered ? 1.75 : 1.0;
-    targetZone.holdTime = Math.min(TARGET_HOLD_DURATION, targetZone.holdTime + dt * fillRate);
+    targetZone.holdTime = Math.min(holdRequired, targetZone.holdTime + dt * fillRate);
   } else {
     targetZone.holdTime = Math.max(0, targetZone.holdTime - dt * 1.4);
   }
-  targetZone.progress = targetZone.holdTime / TARGET_HOLD_DURATION;
+  targetZone.progress = targetZone.holdTime / holdRequired;
 
-  if (targetZone.holdTime >= TARGET_HOLD_DURATION) {
+  if (targetZone.holdTime >= holdRequired) {
     completeLevel();
   }
 }
