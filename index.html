@@ -3,12 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Rope Physics</title>
+  <title>Rope Physics — Level 1: Training Room</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <main class="game-shell">
-    <canvas id="canvas" aria-label="2D rope physics game area"></canvas>
+    <div class="stage-frame">
+      <canvas id="canvas" aria-label="Level 1 Training Room 2D rope physics game area"></canvas>
+
+      <div id="level-complete-overlay" class="level-overlay" hidden aria-live="polite">
+        <div class="overlay-card">
+          <p class="overlay-eyebrow">Level 1 &middot; Training Room</p>
+          <h2 class="overlay-title">Target Reached!</h2>
+          <div class="overlay-stats">
+            <div class="stat-item">
+              <span class="stat-label">Time</span>
+              <span id="stat-time" class="stat-value">0.0s</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">Rings</span>
+              <span id="stat-rings" class="stat-value">0 / 2</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-label">Switches</span>
+              <span id="stat-switches" class="stat-value">0</span>
+            </div>
+          </div>
+          <button id="replay-btn" class="primary-btn" type="button">Play Again</button>
+        </div>
+      </div>
+    </div>
 
     <div class="controls-bar" role="region" aria-label="Rope controls">
       <div class="control-group anchor-group" aria-label="Anchor selection">
@@ -32,7 +56,7 @@
             min="60"
             max="460"
             step="1"
-            value="230"
+            value="220"
           />
           <button
             id="rope-lengthen-btn"
@@ -42,10 +66,16 @@
             title="Increase rope length (S / Down Arrow)"
           >+</button>
         </div>
-        <span id="rope-length-value" class="control-value">230 px</span>
+        <span id="rope-length-value" class="control-value">220 px</span>
       </div>
 
-      <span class="control-hint">Click/drag anchors (1&ndash;5) &middot; &larr;/&rarr; move &middot; &uarr;/&darr; length</span>
+      <button
+        id="reset-btn"
+        class="reset-btn"
+        type="button"
+        aria-label="Reset Level 1"
+        title="Reset Level 1 (R)"
+      >&#8635; Reset</button>
     </div>
   </main>
   <script src="script.js"></script>
