@@ -23,6 +23,7 @@ const overlayCard = document.getElementById('overlay-card');
 const overlayEyebrow = document.getElementById('overlay-eyebrow');
 const overlayTitle = document.getElementById('overlay-title');
 const overlaySubtitle = document.getElementById('overlay-subtitle');
+const overlayStats = document.getElementById('overlay-stats');
 const overlayPrimaryBtn = document.getElementById('overlay-primary-btn');
 const overlaySecondaryBtn = document.getElementById('overlay-secondary-btn');
 const statScoreEl = document.getElementById('stat-score');
@@ -445,7 +446,7 @@ const SCORE_LEVEL_CLEAR = 500;
 const SCORE_TIME_MULTIPLIER = 10; // points per second remaining
 
 const levelState = {
-  status: 'playing', // 'playing' | 'complete' | 'failed' | 'transitioning'
+  status: 'start', // 'start' | 'playing' | 'level_complete' | 'game_over' | 'final_victory' | 'transitioning'
   failReason: '',
   totalScore: 0, // score carried across completed levels
   levelScore: 0, // score earned in the active level (reset on retry)
@@ -825,7 +826,7 @@ function updateHUD() {
   hudTimerEl.classList.toggle(
     'is-danger',
     levelState.timerBonusTimer <= 0 &&
-      (levelState.status === 'failed' || (levelState.status === 'playing' && timeLeft <= criticalAt))
+      (levelState.status === 'game_over' || (levelState.status === 'playing' && timeLeft <= criticalAt))
   );
   hudTimerEl.classList.toggle(
     'is-warn',
@@ -850,15 +851,21 @@ function updateHUD() {
   // Gameplay status pill
   let statusClass = 'is-playing';
   let statusText = 'Playing';
-  if (levelState.status === 'transitioning') {
+  if (levelState.status === 'start') {
+    statusClass = 'is-start';
+    statusText = 'Ready';
+  } else if (levelState.status === 'transitioning') {
     statusClass = 'is-transitioning';
     statusText = 'Loading…';
-  } else if (levelState.status === 'complete') {
+  } else if (levelState.status === 'level_complete') {
     statusClass = 'is-complete';
     statusText = 'Level Complete';
-  } else if (levelState.status === 'failed') {
-    statusClass = 'is-failed';
-    statusText = 'Failed';
+  } else if (levelState.status === 'final_victory') {
+    statusClass = 'is-victory';
+    statusText = 'Victory!';
+  } else if (levelState.status === 'game_over') {
+    statusClass = 'is-gameover';
+    statusText = 'Game Over';
   } else if (targetZone.inside) {
     statusClass = 'is-hold';
     statusText = `On Target ${Math.round(targetZone.progress * 100)}%`;
@@ -870,29 +877,49 @@ function updateHUD() {
 
 function showLevelOverlay(mode) {
   const levelDef = getCurrentLevel();
-  const isFailed = mode === 'failed';
   const hasNextLevel = currentLevelIndex + 1 < LEVELS.length;
 
-  overlayCard.classList.toggle('is-failed', isFailed);
-  overlayCard.classList.toggle('is-complete', !isFailed);
-  overlayEyebrow.textContent = `Level ${levelDef.number} · ${levelDef.name}`;
+  overlayCard.classList.remove('is-start', 'is-complete', 'is-gameover', 'is-victory');
 
-  if (isFailed) {
-    overlayTitle.textContent = 'Level Failed';
+  if (mode === 'start') {
+    overlayCard.classList.add('is-start');
+    overlayEyebrow.textContent = '2D Rope Physics';
+    overlayTitle.textContent = 'Rope Physics';
+    overlaySubtitle.textContent = 'Swing, adjust rope length, and switch anchors to reach each target.';
+    overlaySubtitle.hidden = false;
+    overlayStats.hidden = true;
+    overlayPrimaryBtn.textContent = 'Start Game';
+    overlaySecondaryBtn.hidden = true;
+  } else if (mode === 'game_over') {
+    overlayCard.classList.add('is-gameover');
+    overlayEyebrow.textContent = `Level ${levelDef.number} · ${levelDef.name}`;
+    overlayTitle.textContent = 'Game Over';
     overlaySubtitle.textContent = levelState.failReason;
     overlaySubtitle.hidden = false;
+    overlayStats.hidden = false;
     overlayPrimaryBtn.textContent = 'Retry Level';
-    overlaySecondaryBtn.hidden = currentLevelIndex === 0;
-    overlaySecondaryBtn.textContent = 'Back to Level 1';
+    overlaySecondaryBtn.hidden = false;
+    overlaySecondaryBtn.textContent = 'Main Menu';
+  } else if (mode === 'final_victory') {
+    overlayCard.classList.add('is-victory');
+    overlayEyebrow.textContent = 'All Levels Complete';
+    overlayTitle.textContent = 'Final Victory!';
+    overlaySubtitle.textContent = 'You mastered every rope challenge and reached the final target.';
+    overlaySubtitle.hidden = false;
+    overlayStats.hidden = false;
+    overlayPrimaryBtn.textContent = 'Play Again';
+    overlaySecondaryBtn.hidden = false;
+    overlaySecondaryBtn.textContent = 'Main Menu';
   } else {
-    overlayTitle.textContent = hasNextLevel ? 'Target Reached!' : 'All Levels Clear!';
+    overlayCard.classList.add('is-complete');
+    overlayEyebrow.textContent = `Level ${levelDef.number} · ${levelDef.name}`;
+    overlayTitle.textContent = 'Level Complete!';
     overlaySubtitle.textContent = hasNextLevel
       ? `Up next: Level ${LEVELS[currentLevelIndex + 1].number} · ${LEVELS[currentLevelIndex + 1].name}`
-      : 'You conquered both rope physics stages.';
-    overlaySubtitle.hidden = false;
-    overlayPrimaryBtn.textContent = hasNextLevel
-      ? `Next Level: Level ${LEVELS[currentLevelIndex + 1].number} →`
-      : 'Play Level 1 Again';
+      : '';
+    overlaySubtitle.hidden = !hasNextLevel;
+    overlayStats.hidden = false;
+    overlayPrimaryBtn.textContent = `Next Level: Level ${LEVELS[currentLevelIndex + 1].number} →`;
     overlaySecondaryBtn.hidden = false;
     overlaySecondaryBtn.textContent = `Replay Level ${levelDef.number}`;
   }
@@ -907,7 +934,8 @@ function showLevelOverlay(mode) {
 function completeLevel() {
   if (levelState.status !== 'playing') return;
 
-  levelState.status = 'complete';
+  const isFinalLevel = currentLevelIndex + 1 >= LEVELS.length;
+  levelState.status = isFinalLevel ? 'final_victory' : 'level_complete';
   targetZone.reached = true;
   targetZone.progress = 1;
   targetZone.hitFlash = 1;
@@ -916,27 +944,27 @@ function completeLevel() {
   const timeLeft = Math.max(0, levelState.timeLimit - levelState.elapsedTime);
   const timeBonus = Math.round(timeLeft * SCORE_TIME_MULTIPLIER);
   const clearPoints = SCORE_LEVEL_CLEAR + timeBonus;
-  addLevelPoints(clearPoints, targetZone.x, targetZone.y - 44, '#6ee7b7');
+  addLevelPoints(clearPoints, targetZone.x, targetZone.y - 44, isFinalLevel ? '#fde68a' : '#6ee7b7');
 
   spawnBurst(targetZone.x, targetZone.y, COLORS.targetBright, 28, 280);
-  spawnBurst(targetZone.x, targetZone.y, '#38bdf8', 16, 180);
-  showLevelOverlay('complete');
+  spawnBurst(targetZone.x, targetZone.y, isFinalLevel ? '#fbbf24' : '#38bdf8', 20, 200);
+  showLevelOverlay(levelState.status);
   updateHUD();
 }
 
 function failLevel(reason) {
   if (levelState.status !== 'playing') return;
 
-  levelState.status = 'failed';
+  levelState.status = 'game_over';
   levelState.failReason = reason;
   levelState.screenShake = 0.32;
   clearHeldControls();
   spawnBurst(player.x, player.y, COLORS.hazardPrimary, 28, 260);
-  showLevelOverlay('failed');
+  showLevelOverlay('game_over');
   updateHUD();
 }
 
-function loadLevel(index, { commitScore = false, resetTotalScore = false } = {}) {
+function loadLevel(index, { commitScore = false, resetTotalScore = false, initialStatus = 'playing' } = {}) {
   if (resetTotalScore) {
     levelState.totalScore = 0;
   } else if (commitScore) {
@@ -956,7 +984,7 @@ function loadLevel(index, { commitScore = false, resetTotalScore = false } = {})
   wallFlashes.bottom = 0;
 
   // Reset level progress state
-  levelState.status = 'playing';
+  levelState.status = initialStatus;
   levelState.failReason = '';
   levelState.elapsedTime = 0;
   levelState.motionTime = 0;
@@ -968,7 +996,11 @@ function loadLevel(index, { commitScore = false, resetTotalScore = false } = {})
   levelState.particles.length = 0;
   levelState.popups.length = 0;
   levelState.screenShake = 0;
-  levelOverlay.hidden = true;
+  if (initialStatus === 'start') {
+    showLevelOverlay('start');
+  } else {
+    levelOverlay.hidden = true;
+  }
 
   // Reset anchor, rope, and orb
   activeAnchorIndex = levelDef.startAnchorIndex;
@@ -3288,20 +3320,22 @@ bindHoldButton(ropeLengthenBtn, 'btnLengthen', 20);
 resetBtn.addEventListener('click', resetLevel);
 
 function handleOverlayPrimaryAction() {
-  if (levelState.status === 'failed') {
+  if (levelState.status === 'start') {
+    levelState.status = 'playing';
+    levelOverlay.hidden = true;
+    updateHUD();
+  } else if (levelState.status === 'game_over') {
     resetLevel();
-  } else if (levelState.status === 'complete') {
-    if (currentLevelIndex + 1 < LEVELS.length) {
-      startLevelTransition(currentLevelIndex + 1, { commitScore: true });
-    } else {
-      startLevelTransition(0, { resetTotalScore: true });
-    }
+  } else if (levelState.status === 'level_complete') {
+    startLevelTransition(currentLevelIndex + 1, { commitScore: true });
+  } else if (levelState.status === 'final_victory') {
+    startLevelTransition(0, { resetTotalScore: true });
   }
 }
 
 function handleOverlaySecondaryAction() {
-  if (levelState.status === 'failed' && currentLevelIndex > 0) {
-    startLevelTransition(0, { resetTotalScore: true });
+  if (levelState.status === 'game_over' || levelState.status === 'final_victory') {
+    loadLevel(0, { resetTotalScore: true, initialStatus: 'start' });
   } else {
     resetLevel();
   }
@@ -3417,7 +3451,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (event.key === 'Enter' && (levelState.status === 'complete' || levelState.status === 'failed')) {
+  if ((event.key === 'Enter' || event.key === ' ') && levelState.status !== 'playing' && levelState.status !== 'transitioning') {
     event.preventDefault();
     handleOverlayPrimaryAction();
     return;
@@ -3476,7 +3510,7 @@ const resizeObserver = new ResizeObserver(resizeCanvas);
 resizeObserver.observe(shell);
 window.addEventListener('resize', resizeCanvas);
 
-// Initialize
-loadLevel(0);
+// Initialize in 'start' state
+loadLevel(0, { resetTotalScore: true, initialStatus: 'start' });
 resizeCanvas();
 requestAnimationFrame(loop);

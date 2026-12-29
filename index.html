@@ -41,12 +41,12 @@
     <div class="stage-frame">
       <canvas id="canvas" aria-label="2D rope physics game area"></canvas>
 
-      <div id="level-overlay" class="level-overlay" hidden aria-live="polite">
-        <div id="overlay-card" class="overlay-card is-complete">
-          <p id="overlay-eyebrow" class="overlay-eyebrow">Level 1 &middot; Training Room</p>
-          <h2 id="overlay-title" class="overlay-title">Level Complete!</h2>
-          <p id="overlay-subtitle" class="overlay-subtitle" hidden></p>
-          <div class="overlay-stats">
+      <div id="level-overlay" class="level-overlay" aria-live="polite">
+        <div id="overlay-card" class="overlay-card is-start">
+          <p id="overlay-eyebrow" class="overlay-eyebrow">2D Rope Physics</p>
+          <h2 id="overlay-title" class="overlay-title">Rope Physics</h2>
+          <p id="overlay-subtitle" class="overlay-subtitle">Swing, adjust rope length, and switch anchors to reach each target.</p>
+          <div id="overlay-stats" class="overlay-stats" hidden>
             <div class="stat-item">
               <span class="stat-label">Score</span>
               <span id="stat-score" class="stat-value">0</span>
@@ -65,8 +65,8 @@
             </div>
           </div>
           <div class="overlay-actions">
-            <button id="overlay-primary-btn" class="primary-btn" type="button">Next Level &rarr;</button>
-            <button id="overlay-secondary-btn" class="secondary-btn" type="button">Replay Level</button>
+            <button id="overlay-primary-btn" class="primary-btn" type="button">Start Game</button>
+            <button id="overlay-secondary-btn" class="secondary-btn" type="button" hidden>Main Menu</button>
           </div>
         </div>
       </div>
