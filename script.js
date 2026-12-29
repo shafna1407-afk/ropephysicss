@@ -585,6 +585,7 @@ const player = {
   // Position (center in logical world coordinates)
   x: initialAnchor.x + Math.sin(initialLevel.startAngle) * initialLevel.startRopeLength,
   y: initialAnchor.y + Math.cos(initialLevel.startAngle) * initialLevel.startRopeLength,
+  trail: [], // recent positions for subtle speed trail
 
   // Size
   radius: PLAYER_RADIUS,
@@ -1014,6 +1015,7 @@ function loadLevel(index, { commitScore = false, resetTotalScore = false, initia
 
   player.x = rope.anchor.x + Math.sin(levelDef.startAngle) * levelDef.startRopeLength;
   player.y = rope.anchor.y + Math.cos(levelDef.startAngle) * levelDef.startRopeLength;
+  player.trail.length = 0;
   player.vx = 0;
   player.vy = 0;
   player.ax = 0;
@@ -1627,6 +1629,9 @@ function resolveCircleRectCollision(entity, rect, dt = 1 / 60) {
     if (Math.abs(vn) > 65) {
       rect.hitFlash = 1;
     }
+    if (Math.abs(vn) > 220) {
+      spawnBurst(entity.x - nx * entity.radius, entity.y - ny * entity.radius, '#fde68a', 5, 110);
+    }
   }
 
   recordContact(entity, 'platform', rect.id);
@@ -1687,13 +1692,16 @@ function resolveCircleBumperCollision(entity, bumper) {
 function resolveStageCollisions(entity, dt = 1 / 60) {
   resetCollisionFrame(entity);
 
-  for (let i = 0; i < platforms.length; i++) {
-    resolveCircleRectCollision(entity, platforms[i], dt);
+  // Two passes prevent corner/pinch overlap between moving gates and walls
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < platforms.length; i++) {
+      resolveCircleRectCollision(entity, platforms[i], dt);
+    }
+    for (let i = 0; i < bumpers.length; i++) {
+      resolveCircleBumperCollision(entity, bumpers[i]);
+    }
+    resolveBoundaryCollisions(entity, dt);
   }
-  for (let i = 0; i < bumpers.length; i++) {
-    resolveCircleBumperCollision(entity, bumpers[i]);
-  }
-  resolveBoundaryCollisions(entity, dt);
 }
 
 /**
@@ -2018,7 +2026,15 @@ function update(dt) {
     rope.tension = Math.min(1, rope.displayTension / (player.mass * GRAVITY_MS2 * MAX_TENSION_VISUAL_G));
     player.speed = Math.hypot(drag.vx, drag.vy) / PIXELS_PER_METER;
 
-    updateObjectives(dt, substepTargetHit);
+    // Update subtle speed trail
+  if (player.speed > 2.2) {
+    player.trail.push({ x: player.x, y: player.y });
+    if (player.trail.length > 6) player.trail.shift();
+  } else if (player.trail.length > 0) {
+    player.trail.shift();
+  }
+
+  updateObjectives(dt, substepTargetHit);
     updateRopeControlsUI();
     updateHUD();
     updateRopeVisualNodes(dt);
@@ -2129,6 +2145,14 @@ function update(dt) {
   if (fdist > 0.0001) {
     rope.angle = Math.atan2(fdx, fdy);
     rope.angularVelocity = (fdx * player.vy - fdy * player.vx) / (fdist * fdist);
+  }
+
+  // Update subtle speed trail
+  if (player.speed > 2.2) {
+    player.trail.push({ x: player.x, y: player.y });
+    if (player.trail.length > 6) player.trail.shift();
+  } else if (player.trail.length > 0) {
+    player.trail.shift();
   }
 
   updateObjectives(dt, substepTargetHit);
@@ -2987,18 +3011,31 @@ function drawRope() {
   ctx.stroke();
   ctx.restore();
 
-  // Main rope body (color & slight thickness reflect calculated tension)
-  ctx.strokeStyle = getRopeColor(rope.isTaut, rope.tension);
-  ctx.lineWidth = rope.isTaut ? 3.2 + rope.tension * 1.4 : 3.2;
+  // Main rope body (color, glow & slight thickness reflect calculated tension)
+  const ropeColor = getRopeColor(rope.isTaut, rope.tension);
+  if (rope.isTaut && rope.tension > 0.65) {
+    ctx.shadowColor = ropeColor;
+    ctx.shadowBlur = 10 * rope.tension;
+  }
+  ctx.strokeStyle = ropeColor;
+  ctx.lineWidth = rope.isTaut ? 3.4 + rope.tension * 1.5 : 3.2;
+  tracePath();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Braided inner highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.lineWidth = 1.25;
+  ctx.setLineDash([5, 7]);
   tracePath();
   ctx.stroke();
 
-  // Subtle dashed braid highlight along the rope
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([4, 6]);
+  // Subtle dark weave shadow
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.38)';
+  ctx.lineDashOffset = 6;
   tracePath();
   ctx.stroke();
+  ctx.lineDashOffset = 0;
   ctx.setLineDash([]);
 
   ctx.restore();
@@ -3193,7 +3230,16 @@ function drawAnchors() {
 }
 
 function drawPlayer(entity) {
-  const { x, y, radius, collision } = entity;
+  const { x, y, radius, collision, trail } = entity;
+
+  // Subtle speed trail when swinging fast
+  for (let i = 0; i < trail.length; i++) {
+    const t = (i + 1) / (trail.length + 1);
+    ctx.fillStyle = `rgba(56, 189, 248, ${t * 0.14})`;
+    ctx.beginPath();
+    ctx.arc(trail[i].x, trail[i].y, radius * (0.5 + 0.4 * t), 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.save();
 
