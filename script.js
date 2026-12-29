@@ -17,8 +17,14 @@ const COLORS = {
   boundaryWall: 'rgba(148, 163, 184, 0.42)',
   floorAccent: '#38bdf8',
   cornerMark: 'rgba(56, 189, 248, 0.65)',
-  labelText: 'rgba(148, 163, 184, 0.55)',
+  playerFillLight: '#7dd3fc',
+  playerFillDark: '#0284c7',
+  playerStroke: '#e0f2fe',
+  playerCollideStroke: '#fbbf24',
+  playerGlow: 'rgba(56, 189, 248, 0.28)',
 };
+
+const PLAYER_RADIUS = 24;
 
 // Playable area inside the outer wall margin (used for future collision/clamping).
 const bounds = Object.freeze({
@@ -35,6 +41,46 @@ const view = {
   displayHeight: WORLD_HEIGHT,
   scale: 1,
   dpr: 1,
+};
+
+// Main movable game object (position, size, velocity, and collision properties).
+const player = {
+  // Position (center in logical world coordinates)
+  x: WORLD_WIDTH / 2,
+  y: WORLD_HEIGHT / 2,
+
+  // Size
+  radius: PLAYER_RADIUS,
+  width: PLAYER_RADIUS * 2,
+  height: PLAYER_RADIUS * 2,
+
+  // Velocity (world pixels per second)
+  vx: 0,
+  vy: 0,
+
+  // Collision properties
+  collision: {
+    shape: 'circle',
+    enabled: true,
+    restitution: 0.72,
+    friction: 0.98,
+    layer: 'player',
+    isColliding: false,
+    walls: {
+      left: false,
+      right: false,
+      top: false,
+      bottom: false,
+    },
+    getBounds() {
+      return {
+        left: player.x - player.radius,
+        right: player.x + player.radius,
+        top: player.y - player.radius,
+        bottom: player.y + player.radius,
+      };
+    },
+  },
 };
 
 let lastTime = 0;
@@ -152,19 +198,116 @@ function drawBoundaries() {
   ctx.stroke();
 }
 
+function resolveBoundaryCollisions(entity) {
+  const { collision, radius } = entity;
+  collision.walls.left = false;
+  collision.walls.right = false;
+  collision.walls.top = false;
+  collision.walls.bottom = false;
+  collision.isColliding = false;
+
+  if (!collision.enabled) return;
+
+  if (entity.x - radius < bounds.left) {
+    entity.x = bounds.left + radius;
+    entity.vx = Math.abs(entity.vx) * collision.restitution;
+    collision.walls.left = true;
+  } else if (entity.x + radius > bounds.right) {
+    entity.x = bounds.right - radius;
+    entity.vx = -Math.abs(entity.vx) * collision.restitution;
+    collision.walls.right = true;
+  }
+
+  if (entity.y - radius < bounds.top) {
+    entity.y = bounds.top + radius;
+    entity.vy = Math.abs(entity.vy) * collision.restitution;
+    collision.walls.top = true;
+  } else if (entity.y + radius > bounds.bottom) {
+    entity.y = bounds.bottom - radius;
+    entity.vy = -Math.abs(entity.vy) * collision.restitution;
+    entity.vx *= collision.friction;
+    collision.walls.bottom = true;
+  }
+
+  collision.isColliding =
+    collision.walls.left ||
+    collision.walls.right ||
+    collision.walls.top ||
+    collision.walls.bottom;
+}
+
+function drawPlayer(entity) {
+  const { x, y, radius, collision } = entity;
+
+  ctx.save();
+
+  // Soft glow / shadow around sprite
+  ctx.shadowColor = COLORS.playerGlow;
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 4;
+
+  // Radial-shaded circular 2D sprite
+  const bodyGradient = ctx.createRadialGradient(
+    x - radius * 0.3,
+    y - radius * 0.35,
+    radius * 0.15,
+    x,
+    y,
+    radius
+  );
+  bodyGradient.addColorStop(0, COLORS.playerFillLight);
+  bodyGradient.addColorStop(1, COLORS.playerFillDark);
+
+  ctx.fillStyle = bodyGradient;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Crisp outer rim (highlights on boundary collision)
+  ctx.strokeStyle = collision.isColliding
+    ? COLORS.playerCollideStroke
+    : COLORS.playerStroke;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle specular highlight
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(
+    x - radius * 0.3,
+    y - radius * 0.35,
+    radius * 0.24,
+    radius * 0.13,
+    -Math.PI / 5,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  // Center dot indicating exact position / anchor point
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+  ctx.beginPath();
+  ctx.arc(x, y, 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function update(dt) {
-  // Update simulation state here
+  // Move entity using current velocity
+  player.x += player.vx * dt;
+  player.y += player.vy * dt;
+
+  // Keep entity inside game area boundaries
+  resolveBoundaryCollisions(player);
 }
 
 function render() {
   drawBackground();
   drawBoundaries();
-
-  ctx.fillStyle = COLORS.labelText;
-  ctx.font = '500 15px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('Game Area Ready', WORLD_WIDTH / 2, WORLD_HEIGHT / 2);
+  drawPlayer(player);
 }
 
 function loop(timestamp) {
