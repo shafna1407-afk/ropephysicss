@@ -722,9 +722,13 @@ canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 
 window.addEventListener('keydown', (event) => {
+  if (event.target === ropeLengthSlider) return;
+
   if (event.key === 'ArrowUp' || event.key === 'w' || event.key === 'W') {
+    event.preventDefault();
     keys.shorten = true;
   } else if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S') {
+    event.preventDefault();
     keys.lengthen = true;
   }
 });
@@ -735,6 +739,11 @@ window.addEventListener('keyup', (event) => {
   } else if (event.key === 'ArrowDown' || event.key === 's' || event.key === 'S') {
     keys.lengthen = false;
   }
+});
+
+window.addEventListener('blur', () => {
+  keys.shorten = false;
+  keys.lengthen = false;
 });
 
 const resizeObserver = new ResizeObserver(resizeCanvas);
