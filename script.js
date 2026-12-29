@@ -205,45 +205,77 @@ const LEVELS = [
   }),
   Object.freeze({
     number: 2,
-    name: 'Pendulum Gap',
-    timeLimit: 40,
+    name: 'Shifting Gauntlet',
+    timeLimit: 50,
     startAnchorIndex: 0,
-    startRopeLength: 210,
-    startAngle: 0.28,
+    startRopeLength: 215,
+    startAngle: 0.22,
     anchors: [
-      { id: 1, x: 155, y: bounds.top + 56 },
-      { id: 2, x: 320, y: bounds.top + 76 },
+      { id: 1, x: 145, y: bounds.top + 56 },
+      { id: 2, x: 310, y: bounds.top + 68 },
       { id: 3, x: 480, y: bounds.top + 56 },
-      { id: 4, x: 645, y: bounds.top + 72 },
-      { id: 5, x: 800, y: bounds.top + 56 },
+      { id: 4, x: 650, y: bounds.top + 72 },
+      { id: 5, x: 810, y: bounds.top + 56 },
     ],
     platforms: [
       {
         id: 'start-pad',
         label: 'START',
-        x: 65,
-        y: 400,
-        width: 170,
+        x: 55,
+        y: 405,
+        width: 160,
         height: 22,
         restitution: 0.62,
         friction: 0.92,
       },
       {
-        id: 'divider-wall',
+        id: 'shifting-bridge',
         label: '',
-        x: 468,
-        y: 275,
-        width: 24,
-        height: 289,
+        x: 255,
+        y: 365,
+        width: 112,
+        height: 18,
+        restitution: 0.64,
+        friction: 0.9,
+        motion: { axis: 'x', amp: 56, speed: 1.15, phase: 0 },
+      },
+      {
+        id: 'shifting-gate',
+        label: '',
+        x: 382,
+        y: 255,
+        width: 62,
+        height: 18,
+        restitution: 0.66,
+        friction: 0.9,
+        motion: { axis: 'y', amp: 58, speed: 1.35, phase: 1.2 },
+      },
+      {
+        id: 'lower-pillar',
+        label: '',
+        x: 466,
+        y: 330,
+        width: 28,
+        height: 250,
         restitution: 0.68,
+        friction: 0.9,
+      },
+      {
+        id: 'upper-baffle',
+        label: '',
+        x: 555,
+        y: 125,
+        width: 24,
+        height: 100,
+        restitution: 0.7,
         friction: 0.9,
       },
       {
         id: 'target-pad',
         label: 'GOAL',
-        x: 715,
+        x: 730,
         y: 315,
-        width: 170,
+        width: 160,
         height: 22,
         restitution: 0.6,
         friction: 0.92,
@@ -251,46 +283,48 @@ const LEVELS = [
     ],
     bumpers: [
       {
-        id: 'bumper-west',
-        x: 315,
-        y: 335,
-        radius: 20,
-        restitution: 0.88,
-        bounceBoost: 95,
-      },
-      {
-        id: 'bumper-east',
+        id: 'moving-bumper',
         x: 645,
-        y: 300,
-        radius: 20,
-        restitution: 0.88,
+        y: 392,
+        radius: 18,
+        restitution: 0.9,
         bounceBoost: 95,
+        motion: { axis: 'x', amp: 66, speed: 1.25, phase: 2.1 },
+      },
+    ],
+    movingHazards: [
+      {
+        id: 'vertical-sweeper',
+        x: 682,
+        y: 270,
+        radius: 15,
+        motion: { axis: 'y', amp: 84, speed: 1.45, phase: 0.4 },
       },
     ],
     hazards: [
       {
         id: 'gap-hazard-west',
-        x: 245,
+        x: 225,
         y: bounds.bottom - 16,
-        width: 223,
+        width: 241,
         height: 16,
       },
       {
         id: 'gap-hazard-east',
-        x: 492,
+        x: 494,
         y: bounds.bottom - 16,
-        width: 223,
+        width: 426,
         height: 16,
       },
     ],
     rings: [
-      { id: 1, x: 320, y: 250, radius: 21 },
-      { id: 2, x: 480, y: 195, radius: 21 },
-      { id: 3, x: 645, y: 218, radius: 21 },
+      { id: 1, x: 315, y: 250, radius: 20 },
+      { id: 2, x: 567, y: 278, radius: 20 },
+      { id: 3, x: 730, y: 195, radius: 20 },
     ],
-    target: { x: 800, y: 220, radius: 34 },
+    target: { x: 810, y: 215, radius: 32 },
     hints: {
-      anchor: { text: 'Shorten rope to swing over the center wall', x: 480, y: bounds.top + 106 },
+      anchor: { text: 'Thread between the moving gate, baffle & sweeper!', x: 480, y: bounds.top + 100 },
       length: null,
     },
   }),
@@ -307,6 +341,7 @@ const anchors = [];
 const platforms = [];
 const bumpers = [];
 const hazards = [];
+const movingHazards = [];
 const trainingRings = [];
 
 const targetZone = {
@@ -333,6 +368,7 @@ const levelState = {
   levelScore: 0, // score earned in the active level (reset on retry)
   scoreBumpTimer: 0,
   elapsedTime: 0,
+  motionTime: 0,
   timeLimit: 45,
   anchorSwitches: 0,
   ringsCollected: 0,
@@ -365,12 +401,40 @@ function populateStageFromLevel(levelDef) {
 
   platforms.length = 0;
   levelDef.platforms.forEach((p) => {
-    platforms.push({ ...p, type: 'platform', hitFlash: 0 });
+    platforms.push({
+      ...p,
+      type: 'platform',
+      baseX: p.x,
+      baseY: p.y,
+      vx: 0,
+      vy: 0,
+      hitFlash: 0,
+    });
   });
 
   bumpers.length = 0;
   levelDef.bumpers.forEach((b) => {
-    bumpers.push({ ...b, type: 'bumper', hitFlash: 0 });
+    bumpers.push({
+      ...b,
+      type: 'bumper',
+      baseX: b.x,
+      baseY: b.y,
+      vx: 0,
+      vy: 0,
+      hitFlash: 0,
+    });
+  });
+
+  movingHazards.length = 0;
+  (levelDef.movingHazards || []).forEach((mh) => {
+    movingHazards.push({
+      ...mh,
+      baseX: mh.x,
+      baseY: mh.y,
+      vx: 0,
+      vy: 0,
+      hitFlash: 0,
+    });
   });
 
   hazards.length = 0;
@@ -786,6 +850,7 @@ function loadLevel(index, { commitScore = false, resetTotalScore = false } = {})
   levelState.status = 'playing';
   levelState.failReason = '';
   levelState.elapsedTime = 0;
+  levelState.motionTime = 0;
   levelState.timeLimit = levelDef.timeLimit;
   levelState.anchorSwitches = 0;
   levelState.ringsCollected = 0;
@@ -883,8 +948,34 @@ function updateTransition(dt) {
   }
 }
 
+function updateMovingBody(obj, dt) {
+  if (!obj.motion) return;
+  const prevX = obj.x;
+  const prevY = obj.y;
+  const phase = levelState.motionTime * obj.motion.speed + obj.motion.phase;
+  const offset = Math.sin(phase) * obj.motion.amp;
+
+  obj.x = obj.baseX + (obj.motion.axis === 'x' ? offset : 0);
+  obj.y = obj.baseY + (obj.motion.axis === 'y' ? offset : 0);
+  obj.vx = dt > 0 ? (obj.x - prevX) / dt : 0;
+  obj.vy = dt > 0 ? (obj.y - prevY) / dt : 0;
+}
+
+function updateMovingStageElements(dt) {
+  levelState.motionTime += dt;
+  for (let i = 0; i < platforms.length; i++) {
+    updateMovingBody(platforms[i], dt);
+  }
+  for (let i = 0; i < bumpers.length; i++) {
+    updateMovingBody(bumpers[i], dt);
+  }
+  for (let i = 0; i < movingHazards.length; i++) {
+    updateMovingBody(movingHazards[i], dt);
+  }
+}
+
 /**
- * Checks whether the movable entity touches any hazard strip in the current level.
+ * Checks whether the movable entity touches any static or moving hazard in the current level.
  */
 function checkHazardCollision(entity) {
   for (let i = 0; i < hazards.length; i++) {
@@ -895,9 +986,21 @@ function checkHazardCollision(entity) {
     const dy = entity.y - closestY;
     if (dx * dx + dy * dy <= entity.radius * entity.radius) {
       h.hitFlash = 1;
-      return h;
+      return { hazard: h, reason: 'The object hit a floor hazard.' };
     }
   }
+
+  for (let i = 0; i < movingHazards.length; i++) {
+    const mh = movingHazards[i];
+    const dx = entity.x - mh.x;
+    const dy = entity.y - mh.y;
+    const minDist = entity.radius + mh.radius;
+    if (dx * dx + dy * dy <= minDist * minDist) {
+      mh.hitFlash = 1;
+      return { hazard: mh, reason: 'The object hit a moving hazard.' };
+    }
+  }
+
   return null;
 }
 
@@ -922,6 +1025,11 @@ function updateObjectives(dt, substepHit = null) {
   for (let i = 0; i < hazards.length; i++) {
     if (hazards[i].hitFlash > 0) {
       hazards[i].hitFlash = Math.max(0, hazards[i].hitFlash - dt * 3);
+    }
+  }
+  for (let i = 0; i < movingHazards.length; i++) {
+    if (movingHazards[i].hitFlash > 0) {
+      movingHazards[i].hitFlash = Math.max(0, movingHazards[i].hitFlash - dt * 3);
     }
   }
 
@@ -978,10 +1086,10 @@ function updateObjectives(dt, substepHit = null) {
     return;
   }
 
-  // Failure condition 2: Contact with floor hazard strip
+  // Failure condition 2: Contact with floor or moving hazard
   const hitHazard = checkHazardCollision(player);
   if (hitHazard) {
-    failLevel('The object hit a floor hazard.');
+    failLevel(hitHazard.reason);
     return;
   }
 
@@ -1269,13 +1377,17 @@ function resolveCircleRectCollision(entity, rect, dt = 1 / 60) {
   entity.x += nx * overlap;
   entity.y += ny * overlap;
 
-  const vn = entity.vx * nx + entity.vy * ny;
+  const bodyVx = rect.vx || 0;
+  const bodyVy = rect.vy || 0;
+  const rvx = entity.vx - bodyVx;
+  const rvy = entity.vy - bodyVy;
+  const vn = rvx * nx + rvy * ny;
   if (vn < 0) {
     const restitution = Math.min(entity.collision.restitution, rect.restitution);
     const bounceSpeed = Math.abs(vn) * restitution;
 
     if (ny < -0.7 && bounceSpeed < FLOOR_BOUNCE_THRESHOLD) {
-      // Settle smoothly on top of platforms instead of micro-bouncing
+      // Settle smoothly on top of static or shifting platforms instead of micro-bouncing
       entity.vx -= vn * nx;
       entity.vy -= vn * ny;
     } else {
@@ -1283,12 +1395,12 @@ function resolveCircleRectCollision(entity, rect, dt = 1 / 60) {
       entity.vy -= (1 + restitution) * vn * ny;
     }
 
-    // Apply surface friction along the tangent direction
+    // Apply tangential friction relative to the platform's own motion
     const tx = -ny;
     const ty = nx;
-    const vt = entity.vx * tx + entity.vy * ty;
-    const dampedVt = vt * Math.pow(rect.friction, dt * 60);
-    const deltaVt = dampedVt - vt;
+    const vtRel = (entity.vx - bodyVx) * tx + (entity.vy - bodyVy) * ty;
+    const dampedVtRel = vtRel * Math.pow(rect.friction, dt * 60);
+    const deltaVt = dampedVtRel - vtRel;
     entity.vx += deltaVt * tx;
     entity.vy += deltaVt * ty;
 
@@ -1321,7 +1433,9 @@ function resolveCircleBumperCollision(entity, bumper) {
   entity.x += nx * overlap;
   entity.y += ny * overlap;
 
-  const vn = entity.vx * nx + entity.vy * ny;
+  const bodyVx = bumper.vx || 0;
+  const bodyVy = bumper.vy || 0;
+  const vn = (entity.vx - bodyVx) * nx + (entity.vy - bodyVy) * ny;
   if (vn < 0) {
     const restitution = bumper.restitution;
     const bounceBoost = Math.abs(vn) > 45 ? bumper.bounceBoost : 0;
@@ -1642,6 +1756,7 @@ function update(dt) {
   }
 
   if (drag.mode === 'player') {
+    updateMovingStageElements(dt);
     advanceRopeLength(dt);
 
     const prevX = player.x;
@@ -1704,6 +1819,8 @@ function update(dt) {
   const substepTargetHit = { inside: false, centered: false };
 
   for (let i = 0; i < PHYSICS_SUBSTEPS; i++) {
+    updateMovingStageElements(subDt);
+
     // Smoothly interpolate anchor motion across substeps so moving the anchor swings the object cleanly
     if (draggingActiveAnchor) {
       const t = (i + 1) / PHYSICS_SUBSTEPS;
@@ -1752,7 +1869,7 @@ function update(dt) {
     const constraint = resolveRopeConstraint(rope, subDt);
     resolveStageCollisions(player, subDt);
 
-    // Track target zone entry across substeps so fast swings still register cleanly
+    // Track target zone & moving hazard contact across substeps so fast swings register cleanly
     if (levelState.status === 'playing') {
       const zc = checkTargetZone(player, targetZone);
       if (zc.inside) substepTargetHit.inside = true;
@@ -1892,6 +2009,109 @@ function drawBoundaries() {
   drawWallFlash(wallFlashes.bottom, bounds.left, bounds.bottom, bounds.right, bounds.bottom);
 }
 
+function drawMotionRails() {
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  const drawRail = (x1, y1, x2, y2, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 6]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Small endpoint caps
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x1, y1, 3, 0, Math.PI * 2);
+    ctx.arc(x2, y2, 3, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  for (let i = 0; i < platforms.length; i++) {
+    const p = platforms[i];
+    if (!p.motion) continue;
+    const cx = p.baseX + p.width / 2;
+    const cy = p.baseY + p.height / 2;
+    if (p.motion.axis === 'x') {
+      drawRail(cx - p.motion.amp, cy, cx + p.motion.amp, cy, 'rgba(125, 211, 252, 0.25)');
+    } else {
+      drawRail(cx, cy - p.motion.amp, cx, cy + p.motion.amp, 'rgba(125, 211, 252, 0.25)');
+    }
+  }
+
+  for (let i = 0; i < bumpers.length; i++) {
+    const b = bumpers[i];
+    if (!b.motion) continue;
+    if (b.motion.axis === 'x') {
+      drawRail(b.baseX - b.motion.amp, b.baseY, b.baseX + b.motion.amp, b.baseY, 'rgba(56, 189, 248, 0.25)');
+    } else {
+      drawRail(b.baseX, b.baseY - b.motion.amp, b.baseX, b.baseY + b.motion.amp, 'rgba(56, 189, 248, 0.25)');
+    }
+  }
+
+  for (let i = 0; i < movingHazards.length; i++) {
+    const mh = movingHazards[i];
+    if (!mh.motion) continue;
+    if (mh.motion.axis === 'x') {
+      drawRail(mh.baseX - mh.motion.amp, mh.baseY, mh.baseX + mh.motion.amp, mh.baseY, 'rgba(244, 63, 94, 0.3)');
+    } else {
+      drawRail(mh.baseX, mh.baseY - mh.motion.amp, mh.baseX, mh.baseY + mh.motion.amp, 'rgba(244, 63, 94, 0.3)');
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawMovingHazards() {
+  for (let i = 0; i < movingHazards.length; i++) {
+    const mh = movingHazards[i];
+    const r = mh.radius;
+
+    ctx.save();
+    ctx.translate(mh.x, mh.y);
+
+    // Subtle pulsing warning aura
+    ctx.strokeStyle = `rgba(244, 63, 94, ${0.3 + 0.18 * Math.sin(levelState.pulsePhase * 2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Rotating spiky/notched outer ring
+    ctx.save();
+    ctx.rotate(levelState.motionTime * 2.6);
+    ctx.fillStyle = COLORS.hazardDark;
+    ctx.strokeStyle = COLORS.hazardPrimary;
+    ctx.lineWidth = 2;
+    const spikes = 8;
+    ctx.beginPath();
+    for (let s = 0; s < spikes * 2; s++) {
+      const a = (Math.PI * s) / spikes;
+      const rad = s % 2 === 0 ? r + 3 : r - 3;
+      if (s === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Glowing inner danger core
+    ctx.shadowColor = COLORS.hazardGlow;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = mh.hitFlash > 0.1 ? '#ffe4e6' : COLORS.hazardPrimary;
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
 function drawPlatforms() {
   for (let i = 0; i < platforms.length; i++) {
     const p = platforms[i];
@@ -1923,18 +2143,29 @@ function drawPlatforms() {
     ctx.lineWidth = p.hitFlash > 0.1 ? 2.2 : 1.5;
     ctx.stroke();
 
-    // Crisp top contact edge highlight
+    // Crisp top contact edge highlight (distinct amber-cyan tint for shifting platforms)
     ctx.shadowBlur = 0;
     ctx.strokeStyle = p.hitFlash > 0.1
       ? '#fde68a'
       : p.id === 'target-pad'
         ? 'rgba(52, 211, 153, 0.7)'
-        : COLORS.platformTopAccent;
+        : p.motion
+          ? '#38bdf8'
+          : COLORS.platformTopAccent;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(p.x + r, p.y + 1.5);
     ctx.lineTo(p.x + p.width - r, p.y + 1.5);
     ctx.stroke();
+
+    // Subtle motion arrow glyph centered on shifting platforms
+    if (p.motion && !p.label) {
+      ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.65)';
+      ctx.fillText(p.motion.axis === 'x' ? '↔' : '↕', p.x + p.width / 2, p.y + p.height / 2 + 0.5);
+    }
 
     // Optional subtle platform label (START / GOAL)
     if (p.label) {
@@ -2614,10 +2845,12 @@ function drawPlayer(entity) {
 function render() {
   drawBackground();
   drawTrainingGuidePath();
+  drawMotionRails();
   drawBoundaries();
   drawHazards();
   drawPlatforms();
   drawBumpers();
+  drawMovingHazards();
   drawTrainingRings();
   drawTargetZone();
   drawRope();
