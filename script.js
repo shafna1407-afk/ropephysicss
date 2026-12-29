@@ -196,6 +196,10 @@ const targetZone = {
   y: LEVEL_1.target.y,
   radius: LEVEL_1.target.radius,
   inside: false,
+  centered: false,
+  reached: false,
+  distanceToPlayer: Infinity,
+  hitFlash: 0,
   holdTime: 0,
   progress: 0, // 0..1
 };
@@ -425,8 +429,11 @@ function completeLevel() {
   if (levelState.status === 'complete') return;
 
   levelState.status = 'complete';
-  spawnBurst(targetZone.x, targetZone.y, COLORS.targetBright, 26, 260);
-  spawnBurst(targetZone.x, targetZone.y, '#38bdf8', 14, 170);
+  targetZone.reached = true;
+  targetZone.progress = 1;
+  targetZone.hitFlash = 1;
+  spawnBurst(targetZone.x, targetZone.y, COLORS.targetBright, 28, 280);
+  spawnBurst(targetZone.x, targetZone.y, '#38bdf8', 16, 180);
 
   statTimeEl.textContent = `${levelState.elapsedTime.toFixed(1)}s`;
   statRingsEl.textContent = `${levelState.ringsCollected} / ${trainingRings.length}`;
@@ -456,6 +463,10 @@ function resetLevel() {
     r.collectAnim = 0;
   });
   targetZone.inside = false;
+  targetZone.centered = false;
+  targetZone.reached = false;
+  targetZone.distanceToPlayer = Infinity;
+  targetZone.hitFlash = 0;
   targetZone.holdTime = 0;
   targetZone.progress = 0;
 
@@ -501,8 +512,21 @@ function resetLevel() {
   updateRopeControlsUI();
 }
 
-function updateObjectives(dt) {
+/**
+ * Checks whether the movable entity is overlapping or centered inside a circular target zone.
+ */
+function checkTargetZone(entity, zone) {
+  const distance = Math.hypot(entity.x - zone.x, entity.y - zone.y);
+  const inside = distance <= zone.radius + entity.radius * 0.35;
+  const centered = distance <= Math.max(8, zone.radius - entity.radius * 0.25);
+  return { distance, inside, centered };
+}
+
+function updateObjectives(dt, substepHit = null) {
   levelState.pulsePhase += dt * 3.0;
+  if (targetZone.hitFlash > 0) {
+    targetZone.hitFlash = Math.max(0, targetZone.hitFlash - dt * 2.2);
+  }
 
   // Update celebration / pickup particles
   for (let i = levelState.particles.length - 1; i >= 0; i--) {
@@ -538,11 +562,15 @@ function updateObjectives(dt) {
 
   levelState.elapsedTime += dt;
 
-  const distToTarget = Math.hypot(player.x - targetZone.x, player.y - targetZone.y);
-  targetZone.inside = distToTarget <= targetZone.radius + player.radius * 0.35;
+  const check = checkTargetZone(player, targetZone);
+  targetZone.distanceToPlayer = check.distance;
+  targetZone.inside = check.inside || Boolean(substepHit && substepHit.inside);
+  targetZone.centered = check.centered || Boolean(substepHit && substepHit.centered);
 
   if (targetZone.inside) {
-    targetZone.holdTime = Math.min(TARGET_HOLD_DURATION, targetZone.holdTime + dt);
+    // Deep bullseye alignment locks in faster for crisp feedback
+    const fillRate = targetZone.centered ? 1.75 : 1.0;
+    targetZone.holdTime = Math.min(TARGET_HOLD_DURATION, targetZone.holdTime + dt * fillRate);
   } else {
     targetZone.holdTime = Math.max(0, targetZone.holdTime - dt * 1.4);
   }
@@ -1228,6 +1256,7 @@ function update(dt) {
   }
   let maxSubstepTensionN = 0;
   let anySubstepTaut = false;
+  const substepTargetHit = { inside: false, centered: false };
 
   for (let i = 0; i < PHYSICS_SUBSTEPS; i++) {
     // Smoothly interpolate anchor motion across substeps so moving the anchor swings the object cleanly
@@ -1278,6 +1307,13 @@ function update(dt) {
     const constraint = resolveRopeConstraint(rope, subDt);
     resolveStageCollisions(player, subDt);
 
+    // Track target zone entry across substeps so fast swings still register cleanly
+    if (levelState.status === 'playing') {
+      const zc = checkTargetZone(player, targetZone);
+      if (zc.inside) substepTargetHit.inside = true;
+      if (zc.centered) substepTargetHit.centered = true;
+    }
+
     if (tensionInfo.active || constraint.snapped) {
       anySubstepTaut = true;
       const totalTensionPx = Math.max(substepTensionPx, constraint.impulseTensionPx);
@@ -1305,7 +1341,7 @@ function update(dt) {
     rope.angularVelocity = (fdx * player.vy - fdy * player.vx) / (fdist * fdist);
   }
 
-  updateObjectives(dt);
+  updateObjectives(dt, substepTargetHit);
   updateRopeControlsUI();
   updateRopeVisualNodes(dt);
 }
@@ -1523,24 +1559,81 @@ function drawTrainingRings() {
 }
 
 function drawTargetZone() {
-  const { x, y, radius, inside, progress } = targetZone;
+  const { x, y, radius, inside, centered, reached, hitFlash, progress } = targetZone;
   const pulse = Math.sin(levelState.pulsePhase) * 3;
+  const goalPad = platforms.find((p) => p.id === 'target-pad');
 
   ctx.save();
 
+  // Soft vertical beacon beam anchored to the GOAL platform so the zone stands out clearly
+  if (goalPad) {
+    const beamTop = y - radius - 26;
+    const beamBottom = goalPad.y;
+    const beamWidth = radius * 1.9;
+    const beamGrad = ctx.createLinearGradient(0, beamTop, 0, beamBottom);
+    beamGrad.addColorStop(0, 'rgba(16, 185, 129, 0)');
+    beamGrad.addColorStop(0.55, inside || reached ? 'rgba(52, 211, 153, 0.14)' : 'rgba(16, 185, 129, 0.08)');
+    beamGrad.addColorStop(1, inside || reached ? 'rgba(52, 211, 153, 0.24)' : 'rgba(16, 185, 129, 0.16)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(x - beamWidth / 2, beamTop, beamWidth, beamBottom - beamTop);
+  }
+
+  // Expanding completion burst ring when reached
+  if (hitFlash > 0) {
+    const expand = (1 - hitFlash) * 44;
+    ctx.strokeStyle = `rgba(110, 231, 183, ${hitFlash * 0.85})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 6 + expand, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   // Outer breathing halo
-  ctx.strokeStyle = inside ? 'rgba(110, 231, 183, 0.55)' : 'rgba(16, 185, 129, 0.25)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = reached
+    ? 'rgba(110, 231, 183, 0.8)'
+    : inside
+      ? 'rgba(110, 231, 183, 0.58)'
+      : 'rgba(16, 185, 129, 0.28)';
+  ctx.lineWidth = inside || reached ? 2.5 : 2;
   ctx.beginPath();
-  ctx.arc(x, y, radius + 8 + pulse, 0, Math.PI * 2);
+  ctx.arc(x, y, radius + 9 + pulse, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Main target zone fill
+  // Rotating dashed outer reticle ring
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(levelState.pulsePhase * 0.3);
+  ctx.strokeStyle = inside || reached ? 'rgba(110, 231, 183, 0.7)' : 'rgba(52, 211, 153, 0.45)';
+  ctx.lineWidth = 1.75;
+  ctx.setLineDash([8, 8]);
+  ctx.beginPath();
+  ctx.arc(0, 0, radius + 16, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // Cardinal reticle ticks (N / E / S / W)
+  const tickInner = radius + 4;
+  const tickOuter = radius + 13;
+  ctx.strokeStyle = inside || reached ? COLORS.targetBright : COLORS.targetPrimary;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, y - tickOuter); ctx.lineTo(x, y - tickInner);
+  ctx.moveTo(x, y + tickInner); ctx.lineTo(x, y + tickOuter);
+  ctx.moveTo(x - tickOuter, y); ctx.lineTo(x - tickInner, y);
+  ctx.moveTo(x + tickInner, y); ctx.lineTo(x + tickOuter, y);
+  ctx.stroke();
+
+  // Main target zone body
   ctx.shadowColor = COLORS.targetGlow;
-  ctx.shadowBlur = inside ? 24 : 14;
-  ctx.fillStyle = inside ? 'rgba(16, 185, 129, 0.24)' : 'rgba(16, 185, 129, 0.11)';
-  ctx.strokeStyle = inside ? COLORS.targetBright : COLORS.targetPrimary;
-  ctx.lineWidth = 2.5;
+  ctx.shadowBlur = reached ? 30 : inside ? 24 : 14;
+  ctx.fillStyle = reached
+    ? 'rgba(16, 185, 129, 0.32)'
+    : inside
+      ? 'rgba(16, 185, 129, 0.24)'
+      : 'rgba(16, 185, 129, 0.12)';
+  ctx.strokeStyle = inside || reached ? COLORS.targetBright : COLORS.targetPrimary;
+  ctx.lineWidth = inside || reached ? 3 : 2.5;
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fill();
@@ -1548,20 +1641,31 @@ function drawTargetZone() {
 
   ctx.shadowBlur = 0;
 
-  // Inner concentric ring + label
-  ctx.strokeStyle = 'rgba(110, 231, 183, 0.45)';
+  // Inner concentric bullseye ring
+  ctx.strokeStyle = centered || reached ? 'rgba(167, 243, 208, 0.85)' : 'rgba(110, 231, 183, 0.45)';
   ctx.lineWidth = 1.25;
   ctx.setLineDash([4, 5]);
   ctx.beginPath();
-  ctx.arc(x, y, radius * 0.62, 0, Math.PI * 2);
+  ctx.arc(x, y, radius * 0.58, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+  // Center label / progress readout / checkmark
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#a7f3d0';
-  ctx.fillText('TARGET', x, y);
+  if (reached) {
+    ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#d1fae5';
+    ctx.fillText('✓', x, y + 1);
+  } else if (progress > 0.02) {
+    ctx.font = '700 13px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillStyle = '#d1fae5';
+    ctx.fillText(`${Math.round(progress * 100)}%`, x, y + 0.5);
+  } else {
+    ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#a7f3d0';
+    ctx.fillText('TARGET', x, y);
+  }
 
   // Dwell progress arc when orb is inside target
   if (progress > 0.01) {
@@ -1571,6 +1675,17 @@ function drawTargetZone() {
     ctx.beginPath();
     ctx.arc(x, y, radius + 2, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
     ctx.stroke();
+  }
+
+  // Floating status pill right above the target zone
+  const labelY = y - radius - 26;
+  ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+  if (reached) {
+    ctx.fillStyle = '#6ee7b7';
+    ctx.fillText('TARGET REACHED!', x, labelY);
+  } else if (inside) {
+    ctx.fillStyle = '#a7f3d0';
+    ctx.fillText(centered ? 'BULLSEYE!' : 'HOLD INSIDE…', x, labelY);
   }
 
   ctx.restore();
@@ -1592,14 +1707,16 @@ function drawParticles() {
 
 function drawLevelBadgeAndHints() {
   // Compact Level 1 badge at top-right inside playfield
-  const badgeW = 192;
-  const badgeH = 52;
+  const badgeW = 196;
+  const badgeH = 70;
   const bx = bounds.right - badgeW - 14;
   const by = bounds.top + 14;
 
   ctx.save();
   ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+  ctx.strokeStyle = targetZone.reached
+    ? 'rgba(52, 211, 153, 0.5)'
+    : 'rgba(148, 163, 184, 0.18)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.roundRect(bx, by, badgeW, badgeH, 8);
@@ -1624,6 +1741,19 @@ function drawLevelBadgeAndHints() {
   ctx.textAlign = 'right';
   ctx.fillStyle = levelState.status === 'complete' ? '#6ee7b7' : '#e2e8f0';
   ctx.fillText(`${levelState.elapsedTime.toFixed(1)}s`, bx + badgeW - 12, by + 29);
+
+  // Target detection status row
+  const targetLabel = targetZone.reached
+    ? 'REACHED ✓'
+    : targetZone.inside
+      ? `HOLD ${Math.round(targetZone.progress * 100)}%`
+      : 'SEEKING';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.fillText('Target', bx + 12, by + 48);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = targetZone.reached || targetZone.inside ? '#6ee7b7' : '#34d399';
+  ctx.fillText(targetLabel, bx + badgeW - 12, by + 48);
   ctx.restore();
 
   // Gentle diegetic prompts that fade away once the player tries each control
