@@ -3,6 +3,14 @@
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 const shell = document.querySelector('.game-shell');
+const hudBar = document.getElementById('hud-bar');
+const hudLevelEl = document.getElementById('hud-level');
+const hudScoreEl = document.getElementById('hud-score');
+const hudTimerEl = document.getElementById('hud-timer');
+const hudRopeEl = document.getElementById('hud-rope');
+const hudRopeStateEl = document.getElementById('hud-rope-state');
+const hudStatusPillEl = document.getElementById('hud-status-pill');
+const hudStatusEl = document.getElementById('hud-status');
 const controlsBar = document.querySelector('.controls-bar');
 const anchorButtonsContainer = document.getElementById('anchor-buttons');
 const ropeLengthSlider = document.getElementById('rope-length-slider');
@@ -17,6 +25,7 @@ const overlayTitle = document.getElementById('overlay-title');
 const overlaySubtitle = document.getElementById('overlay-subtitle');
 const overlayPrimaryBtn = document.getElementById('overlay-primary-btn');
 const overlaySecondaryBtn = document.getElementById('overlay-secondary-btn');
+const statScoreEl = document.getElementById('stat-score');
 const statTimeEl = document.getElementById('stat-time');
 const statRingsEl = document.getElementById('stat-rings');
 const statSwitchesEl = document.getElementById('stat-switches');
@@ -313,9 +322,16 @@ const targetZone = {
   progress: 0, // 0..1
 };
 
+const SCORE_RING_POINTS = 100;
+const SCORE_LEVEL_CLEAR = 500;
+const SCORE_TIME_MULTIPLIER = 10; // points per second remaining
+
 const levelState = {
   status: 'playing', // 'playing' | 'complete' | 'failed' | 'transitioning'
   failReason: '',
+  totalScore: 0, // score carried across completed levels
+  levelScore: 0, // score earned in the active level (reset on retry)
+  scoreBumpTimer: 0,
   elapsedTime: 0,
   timeLimit: 45,
   anchorSwitches: 0,
@@ -324,6 +340,7 @@ const levelState = {
   usedLengthControl: false,
   pulsePhase: 0,
   particles: [],
+  popups: [],
 };
 
 const transition = {
@@ -604,6 +621,82 @@ function clearHeldControls() {
   drag.moved = false;
 }
 
+function spawnPopup(x, y, text, color = '#fde68a') {
+  levelState.popups.push({
+    x,
+    y,
+    text,
+    color,
+    life: 0.9,
+    maxLife: 0.9,
+  });
+}
+
+function addLevelPoints(points, popupX, popupY, color = '#fde68a') {
+  if (points <= 0) return;
+  levelState.levelScore += points;
+  levelState.scoreBumpTimer = 0.22;
+  if (popupX !== undefined && popupY !== undefined) {
+    spawnPopup(popupX, popupY, `+${points}`, color);
+  }
+}
+
+function getDisplayedScore() {
+  return levelState.totalScore + levelState.levelScore;
+}
+
+function updateHUD() {
+  const levelDef = getCurrentLevel();
+  const timeLeft = Math.max(0, levelState.timeLimit - levelState.elapsedTime);
+
+  hudLevelEl.textContent = `${levelDef.number} / ${LEVELS.length} · ${levelDef.name}`;
+
+  hudScoreEl.textContent = getDisplayedScore().toLocaleString();
+  hudScoreEl.classList.toggle('is-bumped', levelState.scoreBumpTimer > 0);
+
+  hudTimerEl.textContent = `${timeLeft.toFixed(1)}s`;
+  hudTimerEl.classList.toggle(
+    'is-danger',
+    levelState.status === 'failed' || (levelState.status === 'playing' && timeLeft <= 5)
+  );
+  hudTimerEl.classList.toggle(
+    'is-warn',
+    levelState.status === 'playing' && timeLeft > 5 && timeLeft <= 10
+  );
+
+  // Update rope length readout while preserving the state badge span
+  const lenText = `${Math.round(rope.length)} px `;
+  if (hudRopeEl.firstChild && hudRopeEl.firstChild.nodeType === Node.TEXT_NODE) {
+    hudRopeEl.firstChild.nodeValue = lenText;
+  } else {
+    hudRopeEl.prepend(document.createTextNode(lenText));
+  }
+  const highTension = rope.isTaut && rope.tension >= 0.72;
+  hudRopeStateEl.textContent = !rope.isTaut ? 'SLACK' : highTension ? 'HIGH' : 'TAUT';
+  hudRopeStateEl.classList.toggle('is-taut', rope.isTaut && !highTension);
+  hudRopeStateEl.classList.toggle('is-high', highTension);
+
+  // Gameplay status pill
+  let statusClass = 'is-playing';
+  let statusText = 'Playing';
+  if (levelState.status === 'transitioning') {
+    statusClass = 'is-transitioning';
+    statusText = 'Loading…';
+  } else if (levelState.status === 'complete') {
+    statusClass = 'is-complete';
+    statusText = 'Level Complete';
+  } else if (levelState.status === 'failed') {
+    statusClass = 'is-failed';
+    statusText = 'Failed';
+  } else if (targetZone.inside) {
+    statusClass = 'is-hold';
+    statusText = `On Target ${Math.round(targetZone.progress * 100)}%`;
+  }
+
+  hudStatusPillEl.className = `status-pill ${statusClass}`;
+  hudStatusEl.textContent = statusText;
+}
+
 function showLevelOverlay(mode) {
   const levelDef = getCurrentLevel();
   const isFailed = mode === 'failed';
@@ -633,6 +726,7 @@ function showLevelOverlay(mode) {
     overlaySecondaryBtn.textContent = `Replay Level ${levelDef.number}`;
   }
 
+  statScoreEl.textContent = getDisplayedScore().toLocaleString();
   statTimeEl.textContent = `${levelState.elapsedTime.toFixed(1)}s`;
   statRingsEl.textContent = `${levelState.ringsCollected} / ${trainingRings.length}`;
   statSwitchesEl.textContent = String(levelState.anchorSwitches);
@@ -647,9 +741,16 @@ function completeLevel() {
   targetZone.progress = 1;
   targetZone.hitFlash = 1;
   clearHeldControls();
+
+  const timeLeft = Math.max(0, levelState.timeLimit - levelState.elapsedTime);
+  const timeBonus = Math.round(timeLeft * SCORE_TIME_MULTIPLIER);
+  const clearPoints = SCORE_LEVEL_CLEAR + timeBonus;
+  addLevelPoints(clearPoints, targetZone.x, targetZone.y - 44, '#6ee7b7');
+
   spawnBurst(targetZone.x, targetZone.y, COLORS.targetBright, 28, 280);
   spawnBurst(targetZone.x, targetZone.y, '#38bdf8', 16, 180);
   showLevelOverlay('complete');
+  updateHUD();
 }
 
 function failLevel(reason) {
@@ -660,9 +761,18 @@ function failLevel(reason) {
   clearHeldControls();
   spawnBurst(player.x, player.y, COLORS.hazardPrimary, 24, 240);
   showLevelOverlay('failed');
+  updateHUD();
 }
 
-function loadLevel(index) {
+function loadLevel(index, { commitScore = false, resetTotalScore = false } = {}) {
+  if (resetTotalScore) {
+    levelState.totalScore = 0;
+  } else if (commitScore) {
+    levelState.totalScore += levelState.levelScore;
+  }
+  levelState.levelScore = 0;
+  levelState.scoreBumpTimer = 0;
+
   currentLevelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
   const levelDef = getCurrentLevel();
 
@@ -682,6 +792,7 @@ function loadLevel(index) {
   levelState.usedAnchorControl = false;
   levelState.usedLengthControl = false;
   levelState.particles.length = 0;
+  levelState.popups.length = 0;
   levelOverlay.hidden = true;
 
   // Reset anchor, rope, and orb
@@ -713,6 +824,7 @@ function loadLevel(index) {
   initAnchorButtons();
   initRopeNodes();
   updateRopeControlsUI();
+  updateHUD();
 }
 
 function resetLevel() {
@@ -722,7 +834,7 @@ function resetLevel() {
   loadLevel(currentLevelIndex);
 }
 
-function startLevelTransition(nextIndex) {
+function startLevelTransition(nextIndex, options = {}) {
   if (transition.active) return;
   levelOverlay.hidden = true;
   clearHeldControls();
@@ -732,6 +844,8 @@ function startLevelTransition(nextIndex) {
   transition.timer = 0;
   transition.alpha = 0;
   transition.targetLevelIndex = nextIndex;
+  transition.loadOptions = options;
+  updateHUD();
 }
 
 function updateTransition(dt) {
@@ -745,7 +859,7 @@ function updateTransition(dt) {
   if (transition.phase === 'fade-out') {
     transition.alpha = Math.min(1, transition.timer / fadeOutDur);
     if (transition.timer >= fadeOutDur) {
-      loadLevel(transition.targetLevelIndex);
+      loadLevel(transition.targetLevelIndex, transition.loadOptions);
       levelState.status = 'transitioning';
       transition.phase = 'hold';
       transition.timer = 0;
@@ -764,6 +878,7 @@ function updateTransition(dt) {
       transition.phase = 'idle';
       transition.alpha = 0;
       levelState.status = 'playing';
+      updateHUD();
     }
   }
 }
@@ -798,6 +913,9 @@ function checkTargetZone(entity, zone) {
 
 function updateObjectives(dt, substepHit = null) {
   levelState.pulsePhase += dt * 3.0;
+  if (levelState.scoreBumpTimer > 0) {
+    levelState.scoreBumpTimer = Math.max(0, levelState.scoreBumpTimer - dt);
+  }
   if (targetZone.hitFlash > 0) {
     targetZone.hitFlash = Math.max(0, targetZone.hitFlash - dt * 2.2);
   }
@@ -805,6 +923,17 @@ function updateObjectives(dt, substepHit = null) {
     if (hazards[i].hitFlash > 0) {
       hazards[i].hitFlash = Math.max(0, hazards[i].hitFlash - dt * 3);
     }
+  }
+
+  // Update floating score popups
+  for (let i = levelState.popups.length - 1; i >= 0; i--) {
+    const pop = levelState.popups[i];
+    pop.life -= dt;
+    if (pop.life <= 0) {
+      levelState.popups.splice(i, 1);
+      continue;
+    }
+    pop.y -= 42 * dt;
   }
 
   // Update celebration / pickup / fail particles
@@ -832,6 +961,7 @@ function updateObjectives(dt, substepHit = null) {
         ring.collected = true;
         ring.collectAnim = 1;
         levelState.ringsCollected += 1;
+        addLevelPoints(SCORE_RING_POINTS, ring.x, ring.y - 10, '#7dd3fc');
         spawnBurst(ring.x, ring.y, COLORS.ringColor, 12, 160);
       }
     }
@@ -961,10 +1091,15 @@ function resizeCanvas() {
   const padX = parseFloat(shellStyles.paddingLeft) + parseFloat(shellStyles.paddingRight);
   const padY = parseFloat(shellStyles.paddingTop) + parseFloat(shellStyles.paddingBottom);
   const gapY = parseFloat(shellStyles.rowGap || shellStyles.gap) || 0;
-  const hudHeight = controlsBar ? controlsBar.offsetHeight : 0;
+  const hudHeight = hudBar ? hudBar.offsetHeight : 0;
+  const controlsHeight = controlsBar ? controlsBar.offsetHeight : 0;
+  const gapCount = (hudBar ? 1 : 0) + (controlsBar ? 1 : 0);
 
   const availWidth = Math.max(1, shell.clientWidth - padX);
-  const availHeight = Math.max(1, shell.clientHeight - padY - hudHeight - gapY);
+  const availHeight = Math.max(
+    1,
+    shell.clientHeight - padY - hudHeight - controlsHeight - gapY * gapCount
+  );
 
   const scale = Math.min(availWidth / WORLD_WIDTH, availHeight / WORLD_HEIGHT);
   const displayWidth = Math.max(1, Math.floor(WORLD_WIDTH * scale));
@@ -979,6 +1114,9 @@ function resizeCanvas() {
   canvas.style.width = `${displayWidth}px`;
   canvas.style.height = `${displayHeight}px`;
 
+  if (hudBar) {
+    hudBar.style.maxWidth = `${displayWidth}px`;
+  }
   if (controlsBar) {
     controlsBar.style.maxWidth = `${displayWidth}px`;
   }
@@ -1448,12 +1586,14 @@ function update(dt) {
   if (transition.active) {
     updateTransition(dt);
     updateObjectives(dt);
+    updateHUD();
     return;
   }
 
   // Freeze physics while completion/failure modal is displayed
   if (levelState.status !== 'playing') {
     updateObjectives(dt);
+    updateHUD();
     return;
   }
 
@@ -1540,8 +1680,9 @@ function update(dt) {
     rope.tension = Math.min(1, rope.displayTension / (player.mass * GRAVITY_MS2 * MAX_TENSION_VISUAL_G));
     player.speed = Math.hypot(drag.vx, drag.vy) / PIXELS_PER_METER;
 
-    updateObjectives(dt);
+    updateObjectives(dt, substepTargetHit);
     updateRopeControlsUI();
+    updateHUD();
     updateRopeVisualNodes(dt);
     return;
   }
@@ -1647,6 +1788,7 @@ function update(dt) {
 
   updateObjectives(dt, substepTargetHit);
   updateRopeControlsUI();
+  updateHUD();
   updateRopeVisualNodes(dt);
 }
 
@@ -2075,78 +2217,24 @@ function drawParticles() {
     ctx.fill();
     ctx.restore();
   }
+
+  // Floating score popups (+100, +750, etc.)
+  for (let i = 0; i < levelState.popups.length; i++) {
+    const pop = levelState.popups[i];
+    const alpha = Math.max(0, pop.life / pop.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '700 14px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, pop.x, pop.y);
+    ctx.restore();
+  }
 }
 
 function drawLevelBadgeAndHints() {
   const levelDef = getCurrentLevel();
-  const timeLeft = Math.max(0, levelState.timeLimit - levelState.elapsedTime);
-  const timeColor =
-    levelState.status === 'complete'
-      ? '#6ee7b7'
-      : levelState.status === 'failed' || timeLeft <= 5
-        ? '#fb7185'
-        : timeLeft <= 10
-          ? '#fbbf24'
-          : '#e2e8f0';
-
-  // Compact level badge at top-right inside playfield
-  const badgeW = 204;
-  const badgeH = 70;
-  const bx = bounds.right - badgeW - 14;
-  const by = bounds.top + 14;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
-  ctx.strokeStyle = levelState.status === 'failed'
-    ? 'rgba(244, 63, 94, 0.55)'
-    : targetZone.reached
-      ? 'rgba(52, 211, 153, 0.5)'
-      : 'rgba(148, 163, 184, 0.18)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(bx, by, badgeW, badgeH, 8);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.font = '700 11px system-ui, -apple-system, sans-serif';
-  ctx.textBaseline = 'top';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#7dd3fc';
-  ctx.fillText(`LEVEL ${levelDef.number}/${LEVELS.length}`, bx + 12, by + 9);
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#cbd5e1';
-  ctx.fillText(levelDef.name.toUpperCase(), bx + badgeW - 12, by + 9);
-
-  ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText(`Rings ${levelState.ringsCollected}/${trainingRings.length}`, bx + 12, by + 29);
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = timeColor;
-  ctx.fillText(`${timeLeft.toFixed(1)}s left`, bx + badgeW - 12, by + 29);
-
-  // Target detection status row
-  const targetLabel =
-    levelState.status === 'failed'
-      ? 'FAILED'
-      : targetZone.reached
-        ? 'REACHED ✓'
-        : targetZone.inside
-          ? `HOLD ${Math.round(targetZone.progress * 100)}%`
-          : 'SEEKING';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('Target', bx + 12, by + 48);
-  ctx.textAlign = 'right';
-  ctx.fillStyle = levelState.status === 'failed'
-    ? '#fb7185'
-    : targetZone.reached || targetZone.inside
-      ? '#6ee7b7'
-      : '#34d399';
-  ctx.fillText(targetLabel, bx + badgeW - 12, by + 48);
-  ctx.restore();
 
   // Gentle diegetic prompts that fade away once the player tries each control
   if (levelState.status !== 'playing' || !levelDef.hints) return;
@@ -2592,16 +2680,16 @@ function handleOverlayPrimaryAction() {
     resetLevel();
   } else if (levelState.status === 'complete') {
     if (currentLevelIndex + 1 < LEVELS.length) {
-      startLevelTransition(currentLevelIndex + 1);
+      startLevelTransition(currentLevelIndex + 1, { commitScore: true });
     } else {
-      startLevelTransition(0);
+      startLevelTransition(0, { resetTotalScore: true });
     }
   }
 }
 
 function handleOverlaySecondaryAction() {
   if (levelState.status === 'failed' && currentLevelIndex > 0) {
-    startLevelTransition(0);
+    startLevelTransition(0, { resetTotalScore: true });
   } else {
     resetLevel();
   }

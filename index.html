@@ -8,6 +8,36 @@
 </head>
 <body>
   <main class="game-shell">
+    <header id="hud-bar" class="hud-bar" aria-label="Game HUD">
+      <div class="hud-item hud-level">
+        <span class="hud-label">Level</span>
+        <span id="hud-level" class="hud-value">1 / 2 &middot; Training Room</span>
+      </div>
+
+      <div class="hud-item hud-score">
+        <span class="hud-label">Score</span>
+        <span id="hud-score" class="hud-value hud-num">0</span>
+      </div>
+
+      <div class="hud-item hud-timer">
+        <span class="hud-label">Timer</span>
+        <span id="hud-timer" class="hud-value hud-num">45.0s</span>
+      </div>
+
+      <div class="hud-item hud-rope">
+        <span class="hud-label">Rope Length</span>
+        <span id="hud-rope" class="hud-value hud-num">220 px <small id="hud-rope-state" class="hud-tag">TAUT</small></span>
+      </div>
+
+      <div class="hud-item hud-status">
+        <span class="hud-label">Status</span>
+        <span id="hud-status-pill" class="status-pill is-playing">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="hud-status">Playing</span>
+        </span>
+      </div>
+    </header>
+
     <div class="stage-frame">
       <canvas id="canvas" aria-label="2D rope physics game area"></canvas>
 
@@ -17,6 +47,10 @@
           <h2 id="overlay-title" class="overlay-title">Level Complete!</h2>
           <p id="overlay-subtitle" class="overlay-subtitle" hidden></p>
           <div class="overlay-stats">
+            <div class="stat-item">
+              <span class="stat-label">Score</span>
+              <span id="stat-score" class="stat-value">0</span>
+            </div>
             <div class="stat-item">
               <span class="stat-label">Time</span>
               <span id="stat-time" class="stat-value">0.0s</span>
