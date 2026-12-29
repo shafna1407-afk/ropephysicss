@@ -9,6 +9,22 @@
 <body>
   <main class="game-shell">
     <canvas id="canvas" aria-label="2D rope physics game area"></canvas>
+
+    <div class="controls-bar" role="region" aria-label="Rope controls">
+      <label class="control-group" for="rope-length-slider">
+        <span class="control-label">Rope Length</span>
+        <input
+          id="rope-length-slider"
+          type="range"
+          min="60"
+          max="460"
+          step="1"
+          value="230"
+        />
+        <span id="rope-length-value" class="control-value">230 px</span>
+      </label>
+      <span class="control-hint">Drag orb &middot; &uarr;/&darr; or scroll to adjust</span>
+    </div>
   </main>
   <script src="script.js"></script>
 </body>
